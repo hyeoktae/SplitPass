@@ -52,7 +52,8 @@ func refresh() {
 	p.Call(0, 37, 0, 0) // INTERNET_OPTION_REFRESH
 }
 
-func Enable(port int) error {
+// Enable points the user proxy at 127.0.0.1:port; extra entries are appended to the bypass list.
+func Enable(port int, extra []string) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, inetKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -72,7 +73,11 @@ func Enable(port int) error {
 	if err := k.SetStringValue("ProxyServer", "127.0.0.1:"+strconv.Itoa(port)); err != nil {
 		return err
 	}
-	if err := k.SetStringValue("ProxyOverride", Bypass); err != nil {
+	override := Bypass
+	for _, e := range extra {
+		override += ";" + e
+	}
+	if err := k.SetStringValue("ProxyOverride", override); err != nil {
 		return err
 	}
 	if err := k.SetDWordValue("ProxyEnable", 1); err != nil {

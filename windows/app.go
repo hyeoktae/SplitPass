@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type App struct {
 	on        bool
 	listening bool
 	applied   *bool
+	bypass    []string   // extra bypass entries last applied
 	applyMu   sync.Mutex // serializes registry changes
 	onChange  func()
 }
@@ -107,10 +109,11 @@ func (a *App) apply() {
 	defer a.applyMu.Unlock()
 	on, listening := a.State()
 	want := on && listening
-	if a.applied == nil || *a.applied != want {
+	extra := loadBypass()
+	if a.applied == nil || *a.applied != want || (want && !slices.Equal(extra, a.bypass)) {
 		var err error
 		if want {
-			err = sysproxy.Enable(a.port)
+			err = sysproxy.Enable(a.port, extra)
 		} else {
 			err = sysproxy.Disable()
 		}
@@ -118,12 +121,22 @@ func (a *App) apply() {
 			log.Printf("system proxy: %v", err)
 		} else {
 			a.applied = &want
+			a.bypass = extra
 			log.Printf("system proxy %v", map[bool]string{true: "on", false: "off"}[want])
 		}
 	}
 	if a.onChange != nil {
 		a.onChange()
 	}
+}
+
+// EditBypass opens the exclusion list in Notepad and applies it once Notepad closes.
+func (a *App) EditBypass() {
+	p := ensureBypassFile()
+	if err := openEditor(p); err != nil {
+		log.Printf("editor: %v", err)
+	}
+	a.apply()
 }
 
 // Shutdown restores the system proxy and stops the server.

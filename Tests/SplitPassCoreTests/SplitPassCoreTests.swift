@@ -55,6 +55,13 @@ final class TLSFragmenterTests: XCTestCase {
     }
 }
 
+final class BypassParseTests: XCTestCase {
+    func testParse() {
+        let t = "*.example.com\n# comment\nbank.example.kr, 10.1.0.0/16  # office\n\n  intranet "
+        XCTAssertEqual(SystemProxy.parseBypass(t), ["*.example.com", "bank.example.kr", "10.1.0.0/16", "intranet"])
+    }
+}
+
 final class ProxyRequestTests: XCTestCase {
     func testConnect() {
         let r = ProxyRequest.parse("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")!

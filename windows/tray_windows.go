@@ -5,6 +5,7 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"os/exec"
 
 	"github.com/getlantern/systray"
 	"splitpass/sysproxy"
@@ -25,6 +26,7 @@ func onReady(app *App) {
 	mStatus.Disable()
 	mToggle := systray.AddMenuItem("", "")
 	systray.AddSeparator()
+	mBypass := systray.AddMenuItem("제외 목록 편집…", "SplitPass를 거치지 않을 주소")
 	mAuto := systray.AddMenuItemCheckbox("Windows 시작 시 자동 실행", "", sysproxy.Autostart())
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("종료 (프록시 설정 원복)", "")
@@ -56,6 +58,8 @@ func onReady(app *App) {
 			case <-mToggle.ClickedCh:
 				on, _ := app.State()
 				app.SetOn(!on)
+			case <-mBypass.ClickedCh:
+				go app.EditBypass()
 			case <-mAuto.ClickedCh:
 				want := !mAuto.Checked()
 				if sysproxy.SetAutostart(want) == nil {
@@ -74,3 +78,5 @@ func onReady(app *App) {
 }
 
 func port(a *App) int { return a.port }
+
+func openEditor(path string) error { return exec.Command("notepad.exe", path).Run() }

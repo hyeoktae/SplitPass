@@ -60,7 +60,16 @@ public enum SystemProxy {
         return e
     }
 
-    public static func enable(port: UInt16) {
+    /// Splits user text (lines, commas, spaces) into bypass entries; "#" starts a comment.
+    public static func parseBypass(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines)
+            .map { $0.components(separatedBy: "#")[0] }
+            .flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ", \t")) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    public static func enable(port: UInt16, extraBypass: [String] = []) {
         let svcs = services()
         if !FileManager.default.fileExists(atPath: stateURL.path) {   // keep the oldest snapshot after a crash
             let saved = svcs.map { s -> Saved in
@@ -73,7 +82,7 @@ public enum SystemProxy {
         for s in svcs {
             ns(["-setwebproxy", s, "127.0.0.1", String(port)])
             ns(["-setsecurewebproxy", s, "127.0.0.1", String(port)])
-            ns(["-setproxybypassdomains", s] + bypass)
+            ns(["-setproxybypassdomains", s] + bypass + extraBypass.filter { !bypass.contains($0) })
         }
     }
 

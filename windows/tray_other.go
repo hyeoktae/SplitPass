@@ -8,6 +8,8 @@ import (
 	"os/signal"
 )
 
+func openEditor(path string) error { return nil }
+
 // runTray off Windows: run the App without a tray (system proxy calls are no-ops), for testing.
 func runTray(port int) {
 	log.SetOutput(os.Stderr)
