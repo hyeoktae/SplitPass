@@ -126,26 +126,34 @@ public enum SystemProxy {
         }
     }
 
-    public static func disable() {
-        guard let data = try? Data(contentsOf: stateURL),
-              let saved = try? JSONDecoder().decode([Saved].self, from: data) else {
-            for s in services() {
-                ns(["-setwebproxystate", s, "off"])
-                ns(["-setsecurewebproxystate", s, "off"])
+    /// Restores the snapshot taken by `enable`, then switches off any service still pointing at 127.0.0.1:port
+    /// (covers services added after the snapshot and crash leftovers). Without a snapshot it only removes our own proxy,
+    /// so other proxy settings are never touched. The snapshot is kept if a restore step fails.
+    public static func disable(port: UInt16) {
+        var ok = true
+        if let data = try? Data(contentsOf: stateURL),
+           let saved = try? JSONDecoder().decode([Saved].self, from: data) {
+            for s in saved {
+                ok = restore(s.web, "-setwebproxy", "-setwebproxystate", s.service) && ok
+                ok = restore(s.secure, "-setsecurewebproxy", "-setsecurewebproxystate", s.service) && ok
+                ok = ns(["-setproxybypassdomains", s.service] + (s.bypass.isEmpty ? ["Empty"] : s.bypass)).code == 0 && ok
             }
-            return
         }
-        for s in saved {
-            restore(s.web, "-setwebproxy", "-setwebproxystate", s.service)
-            restore(s.secure, "-setsecurewebproxy", "-setsecurewebproxystate", s.service)
-            ns(["-setproxybypassdomains", s.service] + (s.bypass.isEmpty ? ["Empty"] : s.bypass))
+        for s in services() {
+            for (get, state) in [("-getwebproxy", "-setwebproxystate"), ("-getsecurewebproxy", "-setsecurewebproxystate")] {
+                let e = entry(get, s)
+                if e.on && e.host == "127.0.0.1" && e.port == String(port) {
+                    ok = ns([state, s, "off"]).code == 0 && ok
+                }
+            }
         }
-        try? FileManager.default.removeItem(at: stateURL)
+        if ok { try? FileManager.default.removeItem(at: stateURL) }
     }
 
-    static func restore(_ e: Entry, _ set: String, _ state: String, _ svc: String) {
-        if !e.host.isEmpty { ns([set, svc, e.host, e.port]) }
-        ns([state, svc, e.on ? "on" : "off"])
+    static func restore(_ e: Entry, _ set: String, _ state: String, _ svc: String) -> Bool {
+        var ok = true
+        if !e.host.isEmpty { ok = ns([set, svc, e.host, e.port]).code == 0 }
+        return ns([state, svc, e.on ? "on" : "off"]).code == 0 && ok
     }
 
     /// What the system would use for `url` (for checks): e.g. "HTTPS 127.0.0.1:18443" or "None".

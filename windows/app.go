@@ -129,7 +129,7 @@ func (a *App) apply() {
 		if want {
 			err = sysproxy.Enable(a.port, extra)
 		} else {
-			err = sysproxy.Disable()
+			err = sysproxy.Disable(a.port)
 		}
 		if err != nil {
 			log.Printf("system proxy: %v", err)
@@ -173,10 +173,13 @@ func (a *App) SetDefault(id string, on bool) {
 
 // EditBypass opens the exclusion-list page in the default browser.
 func (a *App) EditBypass() {
+	a.mu.Lock()
 	if a.ui == nil {
 		a.ui = &UI{app: a}
 	}
-	u, err := a.ui.URL()
+	ui := a.ui
+	a.mu.Unlock()
+	u, err := ui.URL()
 	if err == nil {
 		err = openURL(u)
 	}
@@ -188,7 +191,7 @@ func (a *App) EditBypass() {
 // Shutdown restores the system proxy and stops the server.
 func (a *App) Shutdown() {
 	a.applyMu.Lock()
-	sysproxy.Disable()
+	sysproxy.Disable(a.port)
 	a.applyMu.Unlock()
 	a.mu.Lock()
 	if a.srv != nil {

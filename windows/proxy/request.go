@@ -110,6 +110,20 @@ func hostPort(s string, def int) (string, int, error) {
 	return h, p, nil
 }
 
+// CloseResponseHead returns the response head with Connection: close (keep-alive headers removed).
+func CloseResponseHead(head string) string {
+	lines := strings.Split(strings.TrimRight(head, "\r\n"), "\r\n")
+	out := []string{lines[0]}
+	for _, l := range lines[1:] {
+		name := strings.ToLower(strings.TrimSpace(strings.SplitN(l, ":", 2)[0]))
+		if name == "connection" || name == "keep-alive" || name == "proxy-connection" {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(append(out, "Connection: close", "", ""), "\r\n")
+}
+
 // IsBlockRedirect reports whether a plain-HTTP response head is the censorship redirect (block.example).
 func IsBlockRedirect(head string) bool {
 	lines := strings.Split(strings.ToLower(head), "\r\n")

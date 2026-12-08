@@ -56,7 +56,7 @@ func TestUI(t *testing.T) {
 	req.Header.Set("X-Token", "tok")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if !strings.Contains(rec.Body.String(), `"id":"ts-v4","group":"Tailscale","label":"100.*.*.*","locked":false,"on":false`) {
+	if !strings.Contains(rec.Body.String(), `"id":"ts-v4","group":"Tailscale","label":"100.64.*.* ~ 100.127.*.*","locked":false,"on":false`) {
 		t.Fatalf("toggle: %s", rec.Body.String())
 	}
 	req = httptest.NewRequest("POST", "/api/default", strings.NewReader(`{"id":"loopback","on":false}`))

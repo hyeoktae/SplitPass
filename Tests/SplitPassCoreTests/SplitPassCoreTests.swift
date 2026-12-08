@@ -1,5 +1,6 @@
 import XCTest
 @testable import SplitPassCore
+import Network
 
 final class TLSFragmenterTests: XCTestCase {
     /// Minimal valid ClientHello record carrying one extra extension before server_name.
@@ -52,6 +53,24 @@ final class TLSFragmenterTests: XCTestCase {
         let d = clientHello(host: "a.com")
         XCTAssertNil(TLSFragmenter.sniRange(Array(d.prefix(d.count - 3))))
         XCTAssertEqual(TLSFragmenter.fragment(Array(d.prefix(20))).count, 1)
+    }
+}
+
+final class PolicyTests: XCTestCase {
+    func ep(_ s: String) -> NWEndpoint { .hostPort(host: NWEndpoint.Host(s), port: 443) }
+
+    func testForbidden() {
+        for s in ["127.0.0.1", "127.9.9.9", "0.0.0.0", "169.254.169.254", "::1", "fe80::1", "::ffff:127.0.0.1", "::"] {
+            XCTAssertTrue(DestinationPolicy.isForbidden(ep(s)), s)
+        }
+        for s in ["192.168.0.1", "10.0.0.1", "100.101.102.103", "1.1.1.1", "2606:4700::1111"] {
+            XCTAssertFalse(DestinationPolicy.isForbidden(ep(s)), s)
+        }
+    }
+
+    func testCloseResponseHead() {
+        let h = ProxyRequest.closeResponseHead("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n")
+        XCTAssertEqual(h, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")
     }
 }
 

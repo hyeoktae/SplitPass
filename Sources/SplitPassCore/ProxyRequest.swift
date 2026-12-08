@@ -19,6 +19,17 @@ public struct ProxyRequest: Equatable {
         return "https://\(h)\(path)"
     }
 
+    /// Response head with Connection: close (keep-alive headers removed).
+    public static func closeResponseHead(_ head: String) -> String {
+        var lines = head.components(separatedBy: "\r\n")
+        while lines.last == "" { lines.removeLast() }
+        let dropped: Set<String> = ["connection", "keep-alive", "proxy-connection"]
+        let kept = lines.enumerated().filter { i, l in
+            i == 0 || !dropped.contains(l.split(separator: ":", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
+        }.map(\.1)
+        return (kept + ["Connection: close", "", ""]).joined(separator: "\r\n")
+    }
+
     /// True when a plain-HTTP response head is the censorship redirect (block.example).
     public static func isBlockRedirect(_ head: String) -> Bool {
         let lines = head.lowercased().components(separatedBy: "\r\n")

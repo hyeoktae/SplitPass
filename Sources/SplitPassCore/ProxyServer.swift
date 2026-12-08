@@ -1,6 +1,27 @@
 import Foundation
 import Network
 
+/// Destinations the proxy refuses: this machine and link-local addresses. Browsers send names that are not
+/// on the bypass list through the proxy, so without this a page could reach local services via a name that
+/// resolves to 127.0.0.1. Checked on the address actually connected to (no DNS-rebinding window).
+public enum DestinationPolicy {
+    public static func isForbidden(_ ep: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = ep else { return false }
+        switch host {
+        case .ipv4(let a): return isForbidden(a)
+        case .ipv6(let a):
+            if let v4 = a.asIPv4 { return isForbidden(v4) }
+            return a.isLoopback || a.isLinkLocal || a == .any || a.isMulticast
+        default: return false
+        }
+    }
+
+    static func isForbidden(_ a: IPv4Address) -> Bool {
+        let b = [UInt8](a.rawValue)
+        return b[0] == 127 || b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224
+    }
+}
+
 /// Local HTTP proxy (CONNECT + plain HTTP) bound to 127.0.0.1 that fragments the first TLS record / HTTP head.
 public final class ProxyServer {
     public let port: UInt16
@@ -21,7 +42,6 @@ public final class ProxyServer {
     public func start() throws {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-        params.allowLocalEndpointReuse = true
         let l = try NWListener(using: params)
         l.newConnectionHandler = { [weak self] c in self?.accept(c) }
         l.stateUpdateHandler = { [weak self, weak l] st in
@@ -87,6 +107,10 @@ final class ProxySession {
         }
         client.start(queue: queue)
         readHead()
+        // a client that never finishes its request (or never gets an upstream) is dropped
+        queue.asyncAfter(deadline: .now() + 30) { [weak self] in
+            if let self, !self.established { self.close() }
+        }
     }
 
     // MARK: request head
@@ -157,6 +181,10 @@ final class ProxySession {
             guard let self, !self.closed else { return }
             switch st {
             case .ready:
+                if let ep = up.currentPath?.remoteEndpoint, DestinationPolicy.isForbidden(ep) {
+                    self.fail("refused local destination \(host):\(port)")
+                    return
+                }
                 if !self.established { self.established = true; ready(up) }
             case .waiting(let e): self.fail("\(host):\(port) waiting: \(e)")
             case .failed(let e): self.fail("\(host):\(port) failed: \(e)")
@@ -213,7 +241,12 @@ final class ProxySession {
                 if done { finish(client) } else { close() }
                 return
             }
-            client.send(content: Data(resp), completion: .contentProcessed { [self] e in
+            // we asked the origin for Connection: close, so tell the client too (no reuse for another host)
+            var out = resp
+            if let end {
+                out = Array(ProxyRequest.closeResponseHead(head).utf8) + resp[end...]
+            }
+            client.send(content: Data(out), completion: .contentProcessed { [self] e in
                 if closed { return }
                 if e != nil { close(); return }
                 if done { finish(client) } else { pump(from: up, to: client) }

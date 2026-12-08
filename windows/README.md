@@ -7,7 +7,7 @@ and points the Windows user proxy (WinINet: Edge, Chrome, most apps) at it. No V
 - Run: double-click the exe. Tray menu: on/off, exclusion list (opens a local page: add/remove entries), start at sign-in, quit (restores the previous proxy settings).
 - First run enables "start at sign-in": if the app ever dies without cleanup, the next sign-in repairs the proxy.
 - Recovery if the internet stops working while the app is not running: `SplitPass.exe --restore`
-- Proxy bypass: `localhost; 127.*; 10.*; 172.16-31.*; 192.168.*; 169.254.*; 100.*; *.ts.net; *.local; <local>`
+- Proxy bypass: built-in groups (this computer, Tailscale 100.64-127.* / *.ts.net, LAN) toggled in the exclusion page; user entries added there.
 - Logs/settings: `%APPDATA%\SplitPass\`
 
 Limits: apps that ignore the system proxy are not covered; Windows SmartScreen may warn on first run (unsigned exe).

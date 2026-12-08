@@ -82,33 +82,44 @@ func Enable(port int, bypass []string) error {
 	return nil
 }
 
-func Disable() error {
+// Disable restores the snapshot taken by Enable, then switches the proxy off if it still points at
+// 127.0.0.1:port. Without a snapshot it only removes our own proxy. The snapshot is kept if a step fails.
+func Disable(port int) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, inetKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
-	b, err := os.ReadFile(statePath())
-	var s saved
-	if err != nil || json.Unmarshal(b, &s) != nil {
-		k.SetDWordValue("ProxyEnable", 0)
-		refresh()
-		return nil
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	if s.HasServer {
-		k.SetStringValue("ProxyServer", s.Server)
-	} else {
-		k.DeleteValue("ProxyServer")
+	if b, err := os.ReadFile(statePath()); err == nil {
+		var s saved
+		if json.Unmarshal(b, &s) == nil {
+			if s.HasServer {
+				keep(k.SetStringValue("ProxyServer", s.Server))
+			} else if err := k.DeleteValue("ProxyServer"); err != nil && !errors.Is(err, registry.ErrNotExist) {
+				keep(err)
+			}
+			if s.HasOverride {
+				keep(k.SetStringValue("ProxyOverride", s.Override))
+			} else if err := k.DeleteValue("ProxyOverride"); err != nil && !errors.Is(err, registry.ErrNotExist) {
+				keep(err)
+			}
+			keep(k.SetDWordValue("ProxyEnable", uint32(s.Enable)))
+		}
 	}
-	if s.HasOverride {
-		k.SetStringValue("ProxyOverride", s.Override)
-	} else {
-		k.DeleteValue("ProxyOverride")
+	if srv, _, err := k.GetStringValue("ProxyServer"); err == nil && srv == "127.0.0.1:"+strconv.Itoa(port) {
+		keep(k.SetDWordValue("ProxyEnable", 0))
 	}
-	k.SetDWordValue("ProxyEnable", uint32(s.Enable))
-	os.Remove(statePath())
+	if firstErr == nil {
+		os.Remove(statePath())
+	}
 	refresh()
-	return nil
+	return firstErr
 }
 
 // Autostart reports whether SplitPass starts at sign-in.

@@ -8,10 +8,39 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
-const maxHead = 64 << 10
+const (
+	maxHead = 64 << 10
+	idle    = 10 * time.Minute // a direction with no data for this long ends the connection
+)
+
+var errForbidden = errors.New("refused local destination")
+
+// Forbidden reports addresses the proxy refuses: this machine, unspecified, link-local, multicast.
+// Browsers send names that are not on the bypass list through the proxy, so without this a page could reach
+// local services via a name resolving to 127.0.0.1. Checked on the address actually dialed (no rebinding window).
+func Forbidden(ip net.IP) bool {
+	return ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
+// dialer never goes through the system proxy and refuses Forbidden addresses.
+var dialer = &net.Dialer{
+	Timeout: 15 * time.Second,
+	Control: func(network, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		if Forbidden(net.ParseIP(host)) {
+			return errForbidden
+		}
+		return nil
+	},
+}
 
 // Server listens on Addr (use 127.0.0.1:port) and relays with SNI fragmentation.
 type Server struct {
@@ -122,7 +151,7 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
-	up, err := net.DialTimeout("tcp", addr, 15*time.Second) // plain dial: never goes through the system proxy
+	up, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		s.logf("%s: %v", addr, err)
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
@@ -137,10 +166,12 @@ func (s *Server) handle(c net.Conn) {
 		if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 			return
 		}
-		if err := s.firstFlight(c, cr, up); err != nil {
-			return
+		done := make(chan struct{})
+		go func() { pipe(c, up, up); close(done) }() // server->client right away (server-speaks-first protocols)
+		if err := s.firstFlight(c, cr, up); err == nil {
+			pipe(up, cr, c)
 		}
-		relay(c, cr, up, up)
+		<-done
 		return
 	}
 
@@ -152,8 +183,9 @@ func (s *Server) handle(c net.Conn) {
 	if err := writeChunks(up, chunks); err != nil {
 		return
 	}
-	go func() { io.Copy(up, cr); closeWrite(up) }() // request body, if any
+	go pipe(up, cr, c) // request body, if any
 	ur := bufio.NewReaderSize(up, maxHead)
+	up.SetReadDeadline(time.Now().Add(idle))
 	rhead, err := readHead(ur)
 	if err != nil {
 		return
@@ -163,10 +195,11 @@ func (s *Server) handle(c net.Conn) {
 		fmt.Fprintf(c, "HTTP/1.1 307 Temporary Redirect\r\nLocation: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", req.HTTPSURL())
 		return
 	}
-	if _, err := io.WriteString(c, rhead); err != nil {
+	// we asked the origin for Connection: close, so tell the client too (no reuse for another host)
+	if _, err := io.WriteString(c, CloseResponseHead(rhead)); err != nil {
 		return
 	}
-	io.Copy(c, ur)
+	pipe(c, ur, up)
 }
 
 // firstFlight waits briefly for the client's first TLS record and sends it fragmented around the SNI.
@@ -189,14 +222,22 @@ func (s *Server) firstFlight(c net.Conn, cr *bufio.Reader, up net.Conn) error {
 	return writeChunks(up, Fragment(buf))
 }
 
-// relay copies both ways until both directions finish (or one finishes and the other idles 60s).
-func relay(client net.Conn, cr io.Reader, upW net.Conn, ur io.Reader) {
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(upW, cr); closeWrite(upW); done <- struct{}{} }()
-	go func() { io.Copy(client, ur); closeWrite(client); done <- struct{}{} }()
-	<-done
-	deadline := time.Now().Add(60 * time.Second)
-	client.SetDeadline(deadline)
-	upW.SetDeadline(deadline)
-	<-done
+// pipe copies src to dst until EOF, an error, or idle time with no data; then half-closes dst.
+// srcConn is the connection under src (src may be a bufio.Reader over it).
+func pipe(dst net.Conn, src io.Reader, srcConn net.Conn) {
+	buf := make([]byte, 32<<10)
+	for {
+		srcConn.SetReadDeadline(time.Now().Add(idle))
+		n, err := src.Read(buf)
+		if n > 0 {
+			dst.SetWriteDeadline(time.Now().Add(idle))
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	closeWrite(dst)
 }

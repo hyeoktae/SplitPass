@@ -5,7 +5,7 @@ let proxyPort: UInt16 = 18443
 let args = CommandLine.arguments
 
 if args.contains("--restore") {          // recovery: put system proxy settings back
-    SystemProxy.disable()
+    SystemProxy.disable(port: proxyPort)
     print("restored")
     exit(0)
 }
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         do { try server.start() } catch {
             NSLog("SplitPass: proxy start failed: %@", "\(error)")
-            proxyQueue.sync { SystemProxy.disable() }
+            proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
             exit(1)
         }
         signal(SIGTERM, SIG_IGN)
@@ -158,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
-        proxyQueue.sync { SystemProxy.disable() }
+        proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
     }
 
     func setOn(_ on: Bool) {
@@ -175,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refresh()
         proxyQueue.async { [self] in
             guard applied != want || (want && appliedBypass != extra) else { return }
-            if want { SystemProxy.enable(port: proxyPort, bypass: extra) } else { SystemProxy.disable() }
+            if want { SystemProxy.enable(port: proxyPort, bypass: extra) } else { SystemProxy.disable(port: proxyPort) }
             appliedBypass = extra
             applied = want
             NSLog("SplitPass: system proxy %@", want ? "on" : "off")
@@ -211,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func quit() { shutdown() }
 
     func shutdown() {
-        proxyQueue.sync { SystemProxy.disable() }
+        proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
         exit(0)   // exit 0 = intentional; launchd KeepAlive only restarts on crashes
     }
 }

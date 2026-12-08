@@ -23,7 +23,7 @@ func main() {
 	flag.Parse()
 
 	if *restore {
-		if err := sysproxy.Disable(); err != nil {
+		if err := sysproxy.Disable(*port); err != nil {
 			fmt.Fprintln(os.Stderr, "restore failed:", err)
 			os.Exit(1)
 		}
