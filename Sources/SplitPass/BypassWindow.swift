@@ -62,20 +62,20 @@ struct BypassView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("제외 목록").font(.title2.bold())
-                Text("여기 있는 주소는 SplitPass를 거치지 않고 바로 연결됩니다. 바꾸면 바로 적용돼요.")
+                Text(L10n.t(.title)).font(.title2.bold())
+                Text(L10n.t(.subtitle))
                     .font(.callout).foregroundStyle(.secondary)
             }
 
             // add
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    TextField("예: *.example.com, bank.example.kr, 10.0.0.0/8", text: $input)
+                    TextField(L10n.t(.placeholder), text: $input)
                         .textFieldStyle(.roundedBorder)
                         .focused($inputFocused)
                         .onSubmit(add)
                         .onChange(of: input) { _ in error = nil }
-                    Button(action: add) { Label("추가", systemImage: "plus") }
+                    Button(action: add) { Label(L10n.t(.add), systemImage: "plus") }
                         .keyboardShortcut(.defaultAction)
                         .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -83,7 +83,7 @@ struct BypassView: View {
                     Label(error, systemImage: "exclamationmark.circle.fill")
                         .font(.caption).foregroundStyle(.red)
                 } else {
-                    Text("*.example.com 처럼 쓰면 모든 하위 주소가 포함됩니다. 여러 개를 쉼표로 붙여넣어도 됩니다.")
+                    Text(L10n.t(.hint))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -91,16 +91,16 @@ struct BypassView: View {
             // user list
             VStack(spacing: 0) {
                 HStack {
-                    Text("내가 추가한 항목").font(.subheadline.weight(.semibold))
+                    Text(L10n.t(.myEntries)).font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("\(store.entries.count)개").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.t(.count, store.entries.count)).font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
                 if store.entries.isEmpty {
                     VStack(spacing: 6) {
                         Image(systemName: "tray").font(.title2).foregroundStyle(.tertiary)
-                        Text("아직 추가한 항목이 없습니다").font(.callout).foregroundStyle(.secondary)
+                        Text(L10n.t(.emptyList)).font(.callout).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 120)
                 } else {
@@ -129,7 +129,7 @@ struct BypassView: View {
     private func add() {
         // allow pasting several at once
         let parts = SystemProxy.parseBypass(input)
-        guard !parts.isEmpty else { error = "주소를 입력하세요."; return }
+        guard !parts.isEmpty else { error = L10n.t(.errEmpty); return }
         var firstError: String?
         for p in parts {
             if let err = store.add(p), firstError == nil { firstError = parts.count > 1 ? "\(p): \(err)" : err }
@@ -153,13 +153,6 @@ struct DefaultsSection: View {
         return order.map { ($0, map[$0]!) }
     }
 
-    private func note(_ group: String) -> String {
-        switch group {
-        case "Tailscale": return "Tailscale을 쓰지 않으면 꺼도 됩니다."
-        case "내부망": return "공유기·사내망·프린터 같은 주소입니다."
-        default: return "항상 제외됩니다."
-        }
-    }
 
     var body: some View {
         let total = SystemProxy.defaultBypass.count
@@ -169,8 +162,8 @@ struct DefaultsSection: View {
                 ForEach(groups, id: \.0) { group, items in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(group).font(.subheadline.weight(.semibold))
-                            Text(note(group)).font(.caption).foregroundStyle(.secondary)
+                            Text(L10n.groupName(group)).font(.subheadline.weight(.semibold))
+                            Text(L10n.groupNote(group)).font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(items) { d in
                             Toggle(isOn: Binding(get: { store.isOn(d) }, set: { store.setDefault(d, on: $0) })) {
@@ -188,7 +181,7 @@ struct DefaultsSection: View {
             .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            Text("기본 제외 항목 — \(onCount)/\(total)개 사용 중").font(.callout).foregroundStyle(.secondary)
+            Text(L10n.t(.builtinSummary, onCount, total)).font(.callout).foregroundStyle(.secondary)
         }
     }
 }
@@ -209,7 +202,7 @@ struct EntryRow: View {
                     .font(.title3)
             }
             .buttonStyle(.borderless)
-            .help("삭제")
+            .help(L10n.t(.delete))
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
         .background(hover ? Color.primary.opacity(0.05) : .clear)

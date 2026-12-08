@@ -4,7 +4,6 @@ package main
 
 import (
 	_ "embed"
-	"fmt"
 	"os/exec"
 
 	"github.com/getlantern/systray"
@@ -26,27 +25,27 @@ func onReady(app *App) {
 	mStatus.Disable()
 	mToggle := systray.AddMenuItem("", "")
 	systray.AddSeparator()
-	mBypass := systray.AddMenuItem("제외 목록 편집…", "SplitPass를 거치지 않을 주소")
-	mAuto := systray.AddMenuItemCheckbox("Windows 시작 시 자동 실행", "", sysproxy.Autostart())
+	mBypass := systray.AddMenuItem(T("editBypass"), T("editBypassTip"))
+	mAuto := systray.AddMenuItemCheckbox(T("startWithWindows"), "", sysproxy.Autostart())
 	systray.AddSeparator()
-	mQuit := systray.AddMenuItem("종료 (프록시 설정 원복)", "")
+	mQuit := systray.AddMenuItem(T("quit"), "")
 
 	update := func() {
 		on, listening := app.State()
 		switch {
 		case !on:
-			mStatus.SetTitle("꺼짐")
+			mStatus.SetTitle(T("statusOff"))
 		case listening:
-			mStatus.SetTitle("켜짐 — 차단 우회 중")
+			mStatus.SetTitle(T("statusOn"))
 		default:
-			mStatus.SetTitle(fmt.Sprintf("대기 — 포트 %d 여는 중 (시스템 프록시 해제됨)", port(app)))
+			mStatus.SetTitle(T("statusWaiting", port(app)))
 		}
 		if on {
-			mToggle.SetTitle("끄기")
+			mToggle.SetTitle(T("turnOff"))
 		} else {
-			mToggle.SetTitle("켜기")
+			mToggle.SetTitle(T("turnOn"))
 		}
-		systray.SetTooltip("SplitPass — " + map[bool]string{true: "켜짐", false: "꺼짐"}[on && listening])
+		systray.SetTooltip("SplitPass — " + map[bool]string{true: T("on"), false: T("off")}[on && listening])
 	}
 	app.onChange = update
 	app.Start()

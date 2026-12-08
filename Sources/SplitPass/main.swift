@@ -192,20 +192,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item?.button?.image = menuIcon(on: isOn && listening)
         item?.button?.title = ""
         let menu = NSMenu()
-        let title = !isOn ? "꺼짐" : (listening ? "켜짐 — 차단 우회 중" : "대기 — 포트 \(proxyPort) 여는 중 (시스템 프록시 해제됨)")
+        let title = !isOn ? L10n.t(.statusOff) : (listening ? L10n.t(.statusOn) : L10n.t(.statusWaiting, Int(proxyPort)))
         let status = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
-        menu.addItem(withTitle: isOn ? "끄기" : "켜기", action: #selector(toggle), keyEquivalent: "t").target = self
+        menu.addItem(withTitle: isOn ? L10n.t(.turnOff) : L10n.t(.turnOn), action: #selector(toggle), keyEquivalent: "t").target = self
         menu.addItem(.separator())
         let n = userBypass.count
-        menu.addItem(withTitle: n == 0 ? "제외 목록 편집…" : "제외 목록 편집… (\(n)개)", action: #selector(editBypass), keyEquivalent: "e").target = self
-        let login = NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleLogin), keyEquivalent: "")
+        menu.addItem(withTitle: n == 0 ? L10n.t(.editBypass) : L10n.t(.editBypassCount, n), action: #selector(editBypass), keyEquivalent: "e").target = self
+        let login = NSMenuItem(title: L10n.t(.openAtLogin), action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = LoginItem.isOn ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "종료 (프록시 설정 원복)", action: #selector(quit), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: L10n.t(.quit), action: #selector(quit), keyEquivalent: "q").target = self
         item?.menu = menu
     }
 

@@ -137,3 +137,23 @@ final class ProxyRequestTests: XCTestCase {
         XCTAssertNil(ProxyRequest.parse("GET /relative HTTP/1.1\r\n\r\n"))
     }
 }
+
+final class L10nTests: XCTestCase {
+    func testEveryKeyHasBothLanguagesWithMatchingPlaceholders() {
+        for k in L10n.Key.allCases {
+            let ko = L10n.text(k, in: .ko), en = L10n.text(k, in: .en)
+            XCTAssertNotEqual(ko, k.rawValue, "missing ko: \(k)")
+            XCTAssertNotEqual(en, k.rawValue, "missing en: \(k)")
+            XCTAssertEqual(ko.components(separatedBy: "%d").count, en.components(separatedBy: "%d").count, "\(k)")
+            XCTAssertNil(en.range(of: "[가-힣]", options: .regularExpression), "Korean in en: \(k)")
+        }
+    }
+
+    func testDetect() {
+        XCTAssertEqual(L10n.detect(["ko-KR", "en-US"]), .ko)
+        XCTAssertEqual(L10n.detect(["en-GB"]), .en)
+        XCTAssertEqual(L10n.detect(["ja-JP", "ko-KR"]), .ko)
+        XCTAssertEqual(L10n.detect(["fr-FR"]), .en)
+        XCTAssertEqual(L10n.detect([]), .en)
+    }
+}

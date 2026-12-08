@@ -6,22 +6,22 @@ public enum SystemProxy {
     /// A built-in bypass group the user can switch off (except `locked`).
     public struct DefaultBypass: Identifiable, Hashable {
         public let id: String
-        public let group: String
+        public let group: String   // "local", "tailscale" or "lan"; see L10n.groupName
         public let label: String
         public let entries: [String]
         public let locked: Bool
     }
 
     public static let defaultBypass: [DefaultBypass] = [
-        .init(id: "loopback", group: "이 컴퓨터", label: "localhost · 127.0.0.1 · ::1", entries: ["localhost", "127.0.0.1", "::1"], locked: true),
-        .init(id: "ts-dns", group: "Tailscale", label: "*.ts.net", entries: ["*.ts.net"], locked: false),
-        .init(id: "ts-v4", group: "Tailscale", label: "100.64.*.* ~ 100.127.*.*", entries: ["100.64.0.0/10"], locked: false),
-        .init(id: "ts-v6", group: "Tailscale", label: "fd7a:115c:a1e0::/48", entries: ["fd7a:115c:a1e0::/48"], locked: false),
-        .init(id: "lan-10", group: "내부망", label: "10.*.*.*", entries: ["10.0.0.0/8"], locked: false),
-        .init(id: "lan-172", group: "내부망", label: "172.16.*.* ~ 172.31.*.*", entries: ["172.16.0.0/12"], locked: false),
-        .init(id: "lan-192", group: "내부망", label: "192.168.*.*", entries: ["192.168.0.0/16"], locked: false),
-        .init(id: "mdns", group: "내부망", label: "*.local", entries: ["*.local"], locked: false),
-        .init(id: "linklocal", group: "내부망", label: "169.254.*.*", entries: ["169.254/16"], locked: false),
+        .init(id: "loopback", group: "local", label: "localhost · 127.0.0.1 · ::1", entries: ["localhost", "127.0.0.1", "::1"], locked: true),
+        .init(id: "ts-dns", group: "tailscale", label: "*.ts.net", entries: ["*.ts.net"], locked: false),
+        .init(id: "ts-v4", group: "tailscale", label: "100.64.*.* ~ 100.127.*.*", entries: ["100.64.0.0/10"], locked: false),
+        .init(id: "ts-v6", group: "tailscale", label: "fd7a:115c:a1e0::/48", entries: ["fd7a:115c:a1e0::/48"], locked: false),
+        .init(id: "lan-10", group: "lan", label: "10.*.*.*", entries: ["10.0.0.0/8"], locked: false),
+        .init(id: "lan-172", group: "lan", label: "172.16.*.* ~ 172.31.*.*", entries: ["172.16.0.0/12"], locked: false),
+        .init(id: "lan-192", group: "lan", label: "192.168.*.*", entries: ["192.168.0.0/16"], locked: false),
+        .init(id: "mdns", group: "lan", label: "*.local", entries: ["*.local"], locked: false),
+        .init(id: "linklocal", group: "lan", label: "169.254.*.*", entries: ["169.254/16"], locked: false),
     ]
 
     /// Every built-in entry (for duplicate checks).
@@ -85,18 +85,18 @@ public enum SystemProxy {
         return e
     }
 
-    /// nil when `entry` is a usable bypass entry, else a short Korean reason.
+    /// nil when `entry` is a usable bypass entry, else a short reason in the UI language.
     public static func validateBypassEntry(_ entry: String, existing: [String]) -> String? {
         let e = entry.trimmingCharacters(in: .whitespaces)
-        if e.isEmpty { return "주소를 입력하세요." }
-        if e.count > 253 { return "너무 깁니다." }
-        if e.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return "공백 없이 하나씩 입력하세요." }
+        if e.isEmpty { return L10n.t(.errEmpty) }
+        if e.count > 253 { return L10n.t(.errTooLong) }
+        if e.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return L10n.t(.errSpaces) }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_*:/[]")
         if e.unicodeScalars.contains(where: { !allowed.contains($0) }) {
-            return "영문 도메인, IP, *, / 만 쓸 수 있습니다. (한글 도메인은 punycode로)"
+            return L10n.t(.errChars)
         }
-        if existing.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "이미 목록에 있습니다." }
-        if bypass.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "기본 제외 항목에 있습니다. 아래 체크박스로 켜고 끄세요." }
+        if existing.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return L10n.t(.errDuplicate) }
+        if bypass.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return L10n.t(.errBuiltin) }
         return nil
     }
 

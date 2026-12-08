@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ko">
+<html lang="__LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SplitPass — 제외 목록</title>
+<title>SplitPass</title>
 <style>
   :root {
     --bg: #f3f3f5; --card: #fff; --text: #1d1d1f; --muted: #6e6e73; --line: #e2e2e7;
@@ -66,62 +66,69 @@
       <svg width="26" height="24" viewBox="0 0 20 18" fill="#fff"><path d="M9.25 1.2 3.5 3.4v5.4c0 3.6 2.4 6.4 5.75 7.9z"/><path d="M10.75 1.2l5.75 2.2v5.4c0 3.6-2.4 6.4-5.75 7.9z" opacity=".85"/><path d="M1 9h16" stroke="#7ff" stroke-width="1.6"/><path d="M15 6.4 18 9l-3 2.6" stroke="#7ff" stroke-width="1.6" fill="none"/></svg>
     </div>
     <div style="flex:1">
-      <div style="display:flex;align-items:center;gap:10px"><h1>제외 목록</h1><div id="status" class="status">…</div></div>
-      <p class="sub">여기 있는 주소는 SplitPass를 거치지 않고 바로 연결됩니다.</p>
+      <div style="display:flex;align-items:center;gap:10px"><h1 data-t="title"></h1><div id="status" class="status">…</div></div>
+      <p class="sub" data-t="subtitle"></p>
     </div>
   </header>
 
   <form class="add" id="form" autocomplete="off">
-    <input id="entry" placeholder="예: *.example.com, bank.example.kr, 10.1.*" autofocus>
-    <button class="primary" id="addBtn" disabled>＋ 추가</button>
+    <input id="entry" autofocus>
+    <button class="primary" id="addBtn" disabled></button>
   </form>
-  <div class="hint" id="hint">*.example.com 처럼 쓰면 모든 하위 주소가 포함됩니다. 여러 개를 쉼표로 붙여넣어도 됩니다.</div>
+  <div class="hint" id="hint"></div>
 
   <section class="card">
-    <div class="card-h">내가 추가한 항목 <span id="count">0개</span></div>
+    <div class="card-h"><b data-t="myEntries"></b> <span id="count"></span></div>
     <ul id="list"></ul>
-    <div class="empty" id="empty">아직 추가한 항목이 없습니다</div>
+    <div class="empty" id="empty" data-t="emptyList"></div>
   </section>
 
   <details id="defaultsBox">
-    <summary id="builtinTitle">기본 제외 항목</summary>
+    <summary id="builtinTitle"></summary>
     <div class="groups" id="groups"></div>
   </details>
 </main>
 <script>
 const TOKEN = "__TOKEN__";
+const T = __MESSAGES__;
 const $ = id => document.getElementById(id);
-const DEFAULT_HINT = $("hint").textContent;
+// fills each %d in order
+const fmt = (s, ...a) => s.replace(/%d/g, () => a.shift());
+for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
+document.title = "SplitPass — " + T.title;
+$("entry").placeholder = T.placeholder;
+$("addBtn").textContent = "＋ " + T.add;
+const DEFAULT_HINT = T.hint;
+$("hint").textContent = DEFAULT_HINT;
 
 async function call(path, entry, extra) {
   const r = await fetch(path, { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
                                 body: JSON.stringify(Object.assign({ entry: entry || "" }, extra || {})) });
-  if (!r.ok) throw new Error("요청 실패 (" + r.status + ")");
+  if (!r.ok) throw new Error(T.errRequest + " (" + r.status + ")");
   return r.json();
 }
 
 function render(s) {
-  $("status").textContent = s.active ? "● 켜짐" : "○ 꺼짐";
+  $("status").textContent = s.active ? "● " + T.on : "○ " + T.off;
   $("status").className = "status" + (s.active ? " on" : "");
-  $("count").textContent = s.user.length + "개";
+  $("count").textContent = fmt(T.count, s.user.length);
   $("empty").style.display = s.user.length ? "none" : "block";
   const ul = $("list"); ul.replaceChildren();
   for (const e of s.user) {
     const li = document.createElement("li");
     const g = document.createElement("span"); g.className = "globe"; g.textContent = "🌐";
     const c = document.createElement("code"); c.textContent = e;
-    const b = document.createElement("button"); b.className = "del"; b.title = "삭제"; b.textContent = "−";
+    const b = document.createElement("button"); b.className = "del"; b.title = T.delete; b.textContent = "−";
     b.onclick = async () => render(await call("/api/remove", e));
     li.append(g, c, b); ul.append(li);
   }
-  const NOTES = { "Tailscale": "Tailscale을 쓰지 않으면 꺼도 됩니다.", "내부망": "공유기·사내망·프린터 같은 주소입니다.", "이 컴퓨터": "항상 제외됩니다." };
   const box = $("groups"); box.replaceChildren();
   const groups = new Map();
   for (const d of s.defaults) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
   for (const [name, items] of groups) {
     const g = document.createElement("div"); g.className = "group";
-    const h = document.createElement("h3"); h.textContent = name;
-    const sm = document.createElement("small"); sm.textContent = NOTES[name] || ""; h.append(sm); g.append(h);
+    const h = document.createElement("h3"); h.textContent = T["group." + name] || name;
+    const sm = document.createElement("small"); sm.textContent = T["note." + name] || ""; h.append(sm); g.append(h);
     for (const d of items) {
       const l = document.createElement("label"); if (d.locked) l.className = "locked";
       const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = d.on; cb.disabled = d.locked;
@@ -132,7 +139,7 @@ function render(s) {
     box.append(g);
   }
   const onCount = s.defaults.filter(d => d.on).length;
-  $("builtinTitle").textContent = "기본 제외 항목 — " + onCount + "/" + s.defaults.length + "개 사용 중";
+  $("builtinTitle").textContent = fmt(T.builtinSummary, onCount, s.defaults.length);
   setHint(s.error);
 }
 

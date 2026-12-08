@@ -2,51 +2,57 @@
 
 # SplitPass
 
-SNI 기반 차단을 **로컬 프록시**로 우회하는 macOS / Windows 앱입니다.
-VPN 자리를 쓰지 않아서 **Tailscale 같은 VPN과 함께** 쓸 수 있습니다.
+**English** | [한국어](README.ko.md)
 
-## 동작 방식
-- `127.0.0.1:18443`에 HTTP 프록시(CONNECT + 일반 HTTP)를 띄우고 OS 시스템 프록시를 여기로 맞춥니다.
-- HTTPS 연결의 첫 패킷(TLS ClientHello)을 **SNI 호스트 이름 가운데에서 두 TLS 레코드 / 두 TCP 전송으로 나눠** 보냅니다. 이름 전체를 한 번에 보지 못하는 필터를 통과합니다. 암호화나 인증서는 건드리지 않습니다.
-- 일반 HTTP에서 차단 리다이렉트(`block.example`)가 오면 같은 주소의 HTTPS로 307 리다이렉트합니다.
-- 외부 서버를 거치지 않습니다. 모든 처리는 이 컴퓨터 안에서 일어납니다.
-- 보안: 프록시는 루프백에서만 받고, 이 컴퓨터(127.x, ::1)·링크로컬 주소로 가는 연결은 거부합니다.
+A macOS / Windows app that gets around SNI-based blocking with a **local proxy**.
+It does not take the VPN slot, so it works **alongside Tailscale and other VPNs**.
 
-## 설치
-[Releases](../../releases)에서 받습니다.
+The app follows the system language: Korean on a Korean system, English everywhere else.
 
-| 파일 | 대상 |
+## How it works
+- Runs an HTTP proxy (CONNECT + plain HTTP) on `127.0.0.1:18443` and points the OS system proxy at it.
+- Sends the first packet of each HTTPS connection (the TLS ClientHello) **split in the middle of the SNI host name, as two TLS records in two TCP sends**. Filters that never see the whole name in one piece let it through. Encryption and certificates are not touched.
+- On plain HTTP, a blocking redirect (`block.example`) is answered with a 307 redirect to the same URL over HTTPS.
+- No outside servers: everything happens on your computer.
+- Security: the proxy only listens on loopback and refuses connections to this computer (127.x, ::1) and link-local addresses.
+
+Tested against blocking in South Korea. Other countries' filters may work differently (IP blocking, DNS tampering), and SplitPass does not get around those.
+
+## Install
+Download from [Releases](../../releases).
+
+| File | For |
 |---|---|
-| `SplitPass-macOS.dmg` | macOS 13+ (Apple Silicon · Intel). 열어서 `SplitPass.app`을 Applications로 드래그 |
-| `SplitPass-macOS.zip` | 같은 앱의 zip |
-| `SplitPass-windows-amd64.exe` / `-arm64.exe` | Windows 10/11 (설치 없이 실행) |
+| `SplitPass-macOS.dmg` | macOS 13+ (Apple Silicon · Intel). Open it and drag `SplitPass.app` to Applications |
+| `SplitPass-macOS.zip` | The same app as a zip |
+| `SplitPass-windows-amd64.exe` / `-arm64.exe` | Windows 10/11 (runs without installing) |
 
-서명·공증되지 않은 빌드입니다.
-- macOS: 처음 실행이 막히면 *시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기*, 또는 `xattr -dr com.apple.quarantine /Applications/SplitPass.app`
-- Windows: SmartScreen에서 *추가 정보 → 실행*
+The builds are not signed or notarized.
+- macOS: if the first launch is blocked, use *System Settings → Privacy & Security → Open Anyway*, or run `xattr -dr com.apple.quarantine /Applications/SplitPass.app`
+- Windows: in SmartScreen choose *More info → Run anyway*
 
-## 사용
-- 메뉴 막대(macOS) / 트레이(Windows)의 방패 아이콘: 켜기·끄기, **제외 목록**, 로그인 시 자동 실행, 종료.
-- **제외 목록**: 여기 있는 주소는 SplitPass를 거치지 않습니다. 기본 항목(이 컴퓨터, Tailscale, 내부망)은 체크박스로 켜고 끕니다. Tailscale을 안 쓰면 해당 항목을 꺼도 됩니다.
-- 처음 실행할 때 "로그인 시 자동 실행"이 켜집니다. 앱이 비정상 종료되면 시스템 프록시가 죽은 포트를 가리킬 수 있는데, 다음 실행 때 자동으로 바로잡기 위함입니다. 메뉴에서 끌 수 있습니다.
-- 종료하면 원래 프록시 설정(회사 프록시 등)으로 되돌립니다.
+## Use
+- Shield icon in the menu bar (macOS) / tray (Windows): turn on/off, **Exclusions**, open at login, quit.
+- **Exclusions**: addresses listed there skip SplitPass. Built-in entries (this computer, Tailscale, local network) are checkboxes; turn the Tailscale ones off if you don't use Tailscale.
+- The first launch turns on "Open at Login". If the app ever dies without cleaning up, the system proxy could point at a dead port; the next launch fixes that. You can turn it off in the menu.
+- Quitting restores your previous proxy settings (a company proxy, for example).
 
-### 인터넷이 안 될 때 (복구)
-앱이 꺼진 상태에서 프록시만 남은 경우:
+### If the internet stops working (recovery)
+If the proxy setting is left behind while the app is not running:
 - macOS: `/Applications/SplitPass.app/Contents/MacOS/SplitPass --restore`
 - Windows: `SplitPass.exe --restore`
 
-## 한계
-- 시스템 프록시를 따르는 앱(브라우저 등)에만 적용됩니다. QUIC/UDP는 다루지 않습니다(프록시가 설정되면 브라우저는 QUIC을 쓰지 않습니다).
-- IP 차단이나 DNS 변조는 우회하지 않습니다.
-- Windows 버전은 실제 Windows 기기에서의 테스트가 부족합니다.
+## Limits
+- Only apps that follow the system proxy (browsers and most apps) are covered. QUIC/UDP is not handled (browsers stop using QUIC once a proxy is set).
+- IP blocking and DNS tampering are not bypassed.
+- The Windows version has had little testing on real Windows machines.
 
-## 빌드
-- macOS: `swift build --arch arm64 --arch x86_64` → `scripts/package-macos.sh <binary>` (dist/에 .app, .zip, .dmg), 로컬 설치는 `scripts/install.sh`
-- Windows (macOS/Linux에서 크로스 빌드): `windows/build.sh` → `windows/dist/*.exe`
-- 테스트: `swift test`, `cd windows && go test ./...`
+## Build
+- macOS: `swift build --arch arm64 --arch x86_64` → `scripts/package-macos.sh <binary>` (.app, .zip and .dmg in dist/); local install with `scripts/install.sh`
+- Windows (cross-built on macOS/Linux): `windows/build.sh` → `windows/dist/*.exe`
+- Tests: `swift test`, `cd windows && go test ./...`
 
-## 라이선스
+## License
 [Apache License 2.0](LICENSE)
 
-Windows 빌드에 포함되는 Go 라이브러리의 라이선스는 [windows/THIRD_PARTY_NOTICES.txt](windows/THIRD_PARTY_NOTICES.txt)에 있습니다.
+Licenses of the Go libraries bundled in the Windows build are in [windows/THIRD_PARTY_NOTICES.txt](windows/THIRD_PARTY_NOTICES.txt).

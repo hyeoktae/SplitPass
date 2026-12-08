@@ -68,7 +68,11 @@ func (u *UI) state(errMsg string) uiState {
 	}
 	var defs []uiDefault
 	for _, d := range sysproxy.Defaults {
-		defs = append(defs, uiDefault{DefaultBypass: d, On: u.app.DefaultOn(d)})
+		on := u.app.DefaultOn(d)
+		if d.ID == "plain" {
+			d.Label = T("label.plain")
+		}
+		defs = append(defs, uiDefault{DefaultBypass: d, On: on})
 	}
 	return uiState{User: user, Defaults: defs, Active: on && listening, Error: errMsg}
 }
@@ -82,7 +86,9 @@ func (u *UI) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
-		w.Write([]byte(strings.Replace(uiHTML, "__TOKEN__", u.token, 1)))
+		msgs, _ := json.Marshal(pageMessages()) // json escapes <, > and & so it is safe inside <script>
+		page := strings.NewReplacer("__TOKEN__", u.token, "__LANG__", curLang.tag(), "__MESSAGES__", string(msgs)).Replace(uiHTML)
+		w.Write([]byte(page))
 	})
 	type reqBody struct {
 		Entry string `json:"entry"`
@@ -118,7 +124,7 @@ func (u *UI) add(text string) string {
 	cur := loadBypass()
 	parts := ParseBypass(text)
 	if len(parts) == 0 {
-		return "주소를 입력하세요."
+		return T("errEmpty")
 	}
 	first := ""
 	for _, p := range parts {
@@ -134,7 +140,7 @@ func (u *UI) add(text string) string {
 		cur = append(cur, p)
 	}
 	if err := saveBypass(cur); err != nil {
-		return "저장 실패: " + err.Error()
+		return T("errSave") + err.Error()
 	}
 	u.app.apply()
 	return first
@@ -149,7 +155,7 @@ func (u *UI) remove(e string) string {
 		}
 	}
 	if err := saveBypass(out); err != nil {
-		return "저장 실패: " + err.Error()
+		return T("errSave") + err.Error()
 	}
 	u.app.apply()
 	return ""

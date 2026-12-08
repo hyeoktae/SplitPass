@@ -18,6 +18,8 @@ func call(t *testing.T, h http.Handler, path, token, entry string) (int, string)
 
 func TestUI(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
+	defer func(l lang) { curLang = l }(curLang)
+	curLang = langEn
 	u := &UI{app: &App{}, token: "tok"}
 	h := u.Handler()
 
@@ -31,7 +33,8 @@ func TestUI(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/?t=tok", nil))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tok"`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tok"`) || !strings.Contains(rec.Body.String(), `"title":"Exclusions"`) ||
+		!strings.Contains(rec.Body.String(), `lang="en"`) || strings.Contains(rec.Body.String(), "__MESSAGES__") {
 		t.Fatalf("page: %d", rec.Code)
 	}
 
@@ -42,10 +45,10 @@ func TestUI(t *testing.T) {
 	if _, body = call(t, h, "/api/add", "tok", "10.0.0.0/8"); !strings.Contains(body, "10.*") {
 		t.Fatalf("cidr not rejected: %s", body)
 	}
-	if _, body = call(t, h, "/api/add", "tok", "BANK.example.kr"); !strings.Contains(body, "이미") {
+	if _, body = call(t, h, "/api/add", "tok", "BANK.example.kr"); !strings.Contains(body, "Already in the list") {
 		t.Fatalf("dup not rejected: %s", body)
 	}
-	if _, body = call(t, h, "/api/add", "tok", "*.ts.net"); !strings.Contains(body, "기본") {
+	if _, body = call(t, h, "/api/add", "tok", "*.ts.net"); !strings.Contains(body, "built-in exclusion") {
 		t.Fatalf("builtin dup not rejected: %s", body)
 	}
 	if _, body = call(t, h, "/api/remove", "tok", "*.example.com"); !strings.Contains(body, `"user":["bank.example.kr"]`) {
@@ -56,14 +59,14 @@ func TestUI(t *testing.T) {
 	req.Header.Set("X-Token", "tok")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if !strings.Contains(rec.Body.String(), `"id":"ts-v4","group":"Tailscale","label":"100.64.*.* ~ 100.127.*.*","locked":false,"on":false`) {
+	if !strings.Contains(rec.Body.String(), `"id":"ts-v4","group":"tailscale","label":"100.64.*.* ~ 100.127.*.*","locked":false,"on":false`) {
 		t.Fatalf("toggle: %s", rec.Body.String())
 	}
 	req = httptest.NewRequest("POST", "/api/default", strings.NewReader(`{"id":"loopback","on":false}`))
 	req.Header.Set("X-Token", "tok")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if !strings.Contains(rec.Body.String(), `"id":"loopback","group":"이 컴퓨터","label":"localhost · 127.*.*.*","locked":true,"on":true`) {
+	if !strings.Contains(rec.Body.String(), `"id":"loopback","group":"local","label":"localhost · 127.*.*.*","locked":true,"on":true`) {
 		t.Fatalf("locked toggled: %s", rec.Body.String())
 	}
 }
