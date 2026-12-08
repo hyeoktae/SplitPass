@@ -16,8 +16,8 @@ if let i = args.firstIndex(of: "--check"), i + 1 < args.count {
 if let i = args.firstIndex(of: "--render-menu-icon"), i + 1 < args.count {   // dev aid: write the menu bar glyphs as PNG
     for on in [true, false] {
         let img = menuIcon(on: on)
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 72, bitsPerSample: 8, samplesPerPixel: 4,
-                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 72, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
         rep.size = img.size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -108,7 +108,7 @@ enum LoginItem {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let server = ProxyServer(port: proxyPort)
-    var item: NSStatusItem!
+    var item: NSStatusItem?
     var isOn = false          // user wants it on
     var listening = false
     var sigterm: DispatchSourceSignal?
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         do { try server.start() } catch {
             NSLog("SplitPass: proxy start failed: %@", "\(error)")
-            proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
+            disableProxyAndWait()
             exit(1)
         }
         signal(SIGTERM, SIG_IGN)
@@ -157,8 +157,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setOn(UserDefaults.standard.object(forKey: "on") as? Bool ?? true)
     }
 
+    /// Blocks until the system proxy is restored. A DispatchWorkItem (escaping) keeps the compiler's
+    /// non-escaping-closure check, which embeds the source file path, out of the binary.
+    func disableProxyAndWait() {
+        proxyQueue.sync(execute: DispatchWorkItem { SystemProxy.disable(port: proxyPort) })
+    }
+
     func applicationWillTerminate(_ note: Notification) {
-        proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
+        disableProxyAndWait()
     }
 
     func setOn(_ on: Bool) {
@@ -183,8 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refresh() {
-        item.button?.image = menuIcon(on: isOn && listening)
-        item.button?.title = ""
+        item?.button?.image = menuIcon(on: isOn && listening)
+        item?.button?.title = ""
         let menu = NSMenu()
         let title = !isOn ? "꺼짐" : (listening ? "켜짐 — 차단 우회 중" : "대기 — 포트 \(proxyPort) 여는 중 (시스템 프록시 해제됨)")
         let status = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -200,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(withTitle: "종료 (프록시 설정 원복)", action: #selector(quit), keyEquivalent: "q").target = self
-        item.menu = menu
+        item?.menu = menu
     }
 
     @objc func toggle() { setOn(!isOn) }
@@ -211,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func quit() { shutdown() }
 
     func shutdown() {
-        proxyQueue.sync { SystemProxy.disable(port: proxyPort) }
+        disableProxyAndWait()
         exit(0)   // exit 0 = intentional; launchd KeepAlive only restarts on crashes
     }
 }
