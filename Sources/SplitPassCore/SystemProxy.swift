@@ -1,0 +1,115 @@
+import Foundation
+import CFNetwork
+
+/// Points macOS system HTTP/HTTPS proxy at the local proxy, and restores the previous settings.
+public enum SystemProxy {
+    public static let bypass = [
+        "*.local", "169.254/16", "localhost", "127.0.0.1", "::1",
+        "*.ts.net", "100.64.0.0/10", "fd7a:115c:a1e0::/48",
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    ]
+
+    struct Saved: Codable {
+        var service: String
+        var web: Entry
+        var secure: Entry
+        var bypass: [String]
+    }
+    struct Entry: Codable { var on: Bool; var host: String; var port: String }
+
+    static var stateURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SplitPass", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("saved-proxy.json")
+    }
+
+    /// Never call from the main thread of an app: waitUntilExit spins the run loop, so queued main-thread
+    /// work can run in the middle of a multi-step enable/disable.
+    @discardableResult
+    static func ns(_ args: [String]) -> (code: Int32, out: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        p.arguments = args
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        do { try p.run() } catch { return (-1, "\(error)") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    public static func services() -> [String] {
+        ns(["-listallnetworkservices"]).out.split(separator: "\n").dropFirst()
+            .map(String.init).filter { !$0.hasPrefix("*") && !$0.isEmpty }
+    }
+
+    static func entry(_ flag: String, _ svc: String) -> Entry {
+        var e = Entry(on: false, host: "", port: "0")
+        for line in ns([flag, svc]).out.split(separator: "\n") {
+            let kv = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard kv.count == 2 else { continue }
+            switch kv[0] {
+            case "Enabled": e.on = kv[1] == "Yes"
+            case "Server": e.host = kv[1]
+            case "Port": e.port = kv[1]
+            default: break
+            }
+        }
+        return e
+    }
+
+    public static func enable(port: UInt16) {
+        let svcs = services()
+        if !FileManager.default.fileExists(atPath: stateURL.path) {   // keep the oldest snapshot after a crash
+            let saved = svcs.map { s -> Saved in
+                let byp = ns(["-getproxybypassdomains", s]).out.split(separator: "\n").map(String.init)
+                    .filter { !$0.hasPrefix("There aren't") }
+                return Saved(service: s, web: entry("-getwebproxy", s), secure: entry("-getsecurewebproxy", s), bypass: byp)
+            }
+            if let data = try? JSONEncoder().encode(saved) { try? data.write(to: stateURL) }
+        }
+        for s in svcs {
+            ns(["-setwebproxy", s, "127.0.0.1", String(port)])
+            ns(["-setsecurewebproxy", s, "127.0.0.1", String(port)])
+            ns(["-setproxybypassdomains", s] + bypass)
+        }
+    }
+
+    public static func disable() {
+        guard let data = try? Data(contentsOf: stateURL),
+              let saved = try? JSONDecoder().decode([Saved].self, from: data) else {
+            for s in services() {
+                ns(["-setwebproxystate", s, "off"])
+                ns(["-setsecurewebproxystate", s, "off"])
+            }
+            return
+        }
+        for s in saved {
+            restore(s.web, "-setwebproxy", "-setwebproxystate", s.service)
+            restore(s.secure, "-setsecurewebproxy", "-setsecurewebproxystate", s.service)
+            ns(["-setproxybypassdomains", s.service] + (s.bypass.isEmpty ? ["Empty"] : s.bypass))
+        }
+        try? FileManager.default.removeItem(at: stateURL)
+    }
+
+    static func restore(_ e: Entry, _ set: String, _ state: String, _ svc: String) {
+        if !e.host.isEmpty { ns([set, svc, e.host, e.port]) }
+        ns([state, svc, e.on ? "on" : "off"])
+    }
+
+    /// What the system would use for `url` (for checks): e.g. "HTTPS 127.0.0.1:18443" or "None".
+    public static func proxies(for url: String) -> String {
+        guard let u = URL(string: url),
+              let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() else { return "?" }
+        let list = CFNetworkCopyProxiesForURL(u as CFURL, settings).takeRetainedValue() as? [[String: Any]] ?? []
+        return list.map { p in
+            let type = (p[kCFProxyTypeKey as String] as? String ?? "").replacingOccurrences(of: "kCFProxyType", with: "")
+            if let h = p[kCFProxyHostNameKey as String] as? String {
+                return "\(type) \(h):\(p[kCFProxyPortNumberKey as String] ?? "")"
+            }
+            return type
+        }.joined(separator: ", ")
+    }
+}

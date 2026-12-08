@@ -1,0 +1,290 @@
+import Foundation
+import Network
+
+/// Local HTTP proxy (CONNECT + plain HTTP) bound to 127.0.0.1 that fragments the first TLS record / HTTP head.
+public final class ProxyServer {
+    public let port: UInt16
+    let wifiOnly: Bool
+    let queue = DispatchQueue(label: "splitpass.listener")
+    var listener: NWListener?
+    var sessions: [ObjectIdentifier: ProxySession] = [:]
+    public var log: (String) -> Void = { _ in }
+    /// Called on the main queue: true when listening, false when the listener failed (it retries every second).
+    public var onListening: (Bool) -> Void = { _ in }
+
+    /// `wifiOnly`: force upstream connections onto Wi-Fi (test aid: skips other VPN tunnels).
+    public init(port: UInt16, wifiOnly: Bool = false) {
+        self.port = port
+        self.wifiOnly = wifiOnly
+    }
+
+    public func start() throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        params.allowLocalEndpointReuse = true
+        let l = try NWListener(using: params)
+        l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        l.stateUpdateHandler = { [weak self, weak l] st in
+            guard let self else { return }
+            switch st {
+            case .ready:
+                DispatchQueue.main.async { self.onListening(true) }
+            case .failed(let e):
+                self.log("listener failed: \(e); retrying in 1s")
+                l?.cancel()
+                DispatchQueue.main.async { self.onListening(false) }
+                self.queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    guard let self, self.listener === l else { return }
+                    try? self.start()
+                }
+            default: break
+            }
+        }
+        listener = l
+        l.start(queue: queue)
+    }
+
+    public func stop() {
+        let l = listener
+        listener = nil
+        l?.cancel()
+    }
+
+    func accept(_ c: NWConnection) {
+        let s = ProxySession(client: c, wifiOnly: wifiOnly, log: log)
+        let id = ObjectIdentifier(s)
+        sessions[id] = s
+        s.onClose = { [weak self] in self?.queue.async { self?.sessions[id] = nil } }
+        s.start()
+    }
+}
+
+final class ProxySession {
+    let client: NWConnection
+    var upstream: NWConnection?
+    let wifiOnly: Bool
+    let log: (String) -> Void
+    let queue = DispatchQueue(label: "splitpass.session")
+    var buf: [UInt8] = []
+    var established = false
+    var closed = false
+    var finished = 0
+    var onClose: (() -> Void)?
+    static let maxHead = 64 * 1024
+
+    init(client: NWConnection, wifiOnly: Bool, log: @escaping (String) -> Void) {
+        self.client = client
+        self.wifiOnly = wifiOnly
+        self.log = log
+    }
+
+    func start() {
+        client.stateUpdateHandler = { [weak self] st in
+            switch st {
+            case .failed, .cancelled: self?.close()
+            default: break
+            }
+        }
+        client.start(queue: queue)
+        readHead()
+    }
+
+    // MARK: request head
+
+    func readHead() {
+        client.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
+            if closed { return }
+            if let data { buf += data }
+            if let end = Self.headEnd(buf) {
+                let head = String(decoding: buf[..<end], as: UTF8.self)
+                buf = Array(buf[end...])
+                handle(head)
+            } else if err != nil || done || buf.count > Self.maxHead {
+                close()
+            } else {
+                readHead()
+            }
+        }
+    }
+
+    static func headEnd(_ b: [UInt8]) -> Int? {
+        guard b.count >= 4 else { return nil }
+        for i in 0...(b.count - 4) where b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10 {
+            return i + 4
+        }
+        return nil
+    }
+
+    func handle(_ head: String) {
+        guard let req = ProxyRequest.parse(head) else {
+            reply("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n") { [self] in close() }
+            return
+        }
+        connect(req.host, req.port) { [self] up in
+            switch req.kind {
+            case .connect:
+                reply("HTTP/1.1 200 Connection Established\r\n\r\n") { [self] in firstFlight(up) }
+            case .http:
+                var chunks = [req.forwardHead]
+                if let s = req.splitAt, s > 0, s < req.forwardHead.count {
+                    chunks = [Array(req.forwardHead[..<s]), Array(req.forwardHead[s...])]
+                }
+                if !buf.isEmpty { chunks.append(buf); buf = [] }
+                send(chunks, to: up) { [self] in
+                    pump(from: client, to: up)
+                    firstResponse(up, req)
+                }
+            }
+        }
+    }
+
+    // MARK: upstream
+
+    func connect(_ host: String, _ port: UInt16, ready: @escaping (NWConnection) -> Void) {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.connectionTimeout = 15
+        let params = NWParameters(tls: nil, tcp: tcp)
+        params.preferNoProxies = true   // never route our own upstream through the system proxy (= ourselves)
+        if wifiOnly { params.requiredInterfaceType = .wifi }
+        guard let p = NWEndpoint.Port(rawValue: port) else { fail("bad port"); return }
+        let up = NWConnection(host: NWEndpoint.Host(host), port: p, using: params)
+        upstream = up
+        up.stateUpdateHandler = { [weak self] st in
+            guard let self, !self.closed else { return }
+            switch st {
+            case .ready:
+                if !self.established { self.established = true; ready(up) }
+            case .waiting(let e): self.fail("\(host):\(port) waiting: \(e)")
+            case .failed(let e): self.fail("\(host):\(port) failed: \(e)")
+            case .cancelled: self.close()
+            default: break
+            }
+        }
+        up.start(queue: queue)
+    }
+
+    /// Collects the client's first TLS record, then sends it split around the SNI.
+    func firstFlight(_ up: NWConnection) {
+        if let total = TLSFragmenter.handshakeRecordLength(buf) {
+            if buf.count >= total || total > 20_000 {
+                let chunks = TLSFragmenter.fragment(buf)
+                buf = []
+                send(chunks, to: up) { [self] in startPumps(up) }
+                return
+            }
+        } else if !buf.isEmpty && !(buf[0] == 0x16 && buf.count < 5) {
+            let chunk = buf
+            buf = []
+            send([chunk], to: up) { [self] in startPumps(up) }   // not TLS: pass through
+            return
+        }
+        client.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
+            if closed { return }
+            if let data { buf += data }
+            if err != nil || (done && buf.isEmpty) { close(); return }
+            if done { send([buf], to: up) { [self] in close() }; return }
+            firstFlight(up)
+        }
+    }
+
+    /// Plain HTTP: reads the response head; a censorship redirect becomes a 307 to the HTTPS URL
+    /// (HTTPS gets through because its SNI is fragmented). Anything else is relayed unchanged.
+    func firstResponse(_ up: NWConnection, _ req: ProxyRequest, got: [UInt8] = []) {
+        up.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
+            if closed { return }
+            var resp = got
+            if let data { resp += data }
+            let end = Self.headEnd(resp)
+            if end == nil && !done && err == nil && resp.count < Self.maxHead {
+                firstResponse(up, req, got: resp)
+                return
+            }
+            let head = String(decoding: resp[..<(end ?? resp.count)], as: UTF8.self)
+            if ProxyRequest.isBlockRedirect(head) {
+                log("http blocked, upgrading: \(req.httpsURL)")
+                reply("HTTP/1.1 307 Temporary Redirect\r\nLocation: \(req.httpsURL)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") { [self] in close() }
+                return
+            }
+            if resp.isEmpty {
+                if done { finish(client) } else { close() }
+                return
+            }
+            client.send(content: Data(resp), completion: .contentProcessed { [self] e in
+                if closed { return }
+                if e != nil { close(); return }
+                if done { finish(client) } else { pump(from: up, to: client) }
+            })
+        }
+    }
+
+    func send(_ chunks: [[UInt8]], to c: NWConnection, then: @escaping () -> Void) {
+        guard let head = chunks.first else { then(); return }
+        c.send(content: Data(head), completion: .contentProcessed { [self] e in
+            if closed { return }
+            if e != nil { close(); return }
+            if chunks.count == 1 { then(); return }
+            // brief gap so the pieces leave as separate TCP segments
+            queue.asyncAfter(deadline: .now() + .milliseconds(3)) { [self] in
+                send(Array(chunks.dropFirst()), to: c, then: then)
+            }
+        })
+    }
+
+    // MARK: relay
+
+    func startPumps(_ up: NWConnection) {
+        pump(from: client, to: up)
+        pump(from: up, to: client)
+    }
+
+    func pump(from: NWConnection, to: NWConnection) {
+        from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
+            if closed { return }
+            if let data, !data.isEmpty {
+                to.send(content: data, completion: .contentProcessed { [self] e in
+                    if closed { return }
+                    if e != nil { close(); return }
+                    if done { finish(to) } else { pump(from: from, to: to) }
+                })
+                return
+            }
+            if done { finish(to); return }
+            if err != nil { close(); return }
+            pump(from: from, to: to)
+        }
+    }
+
+    func finish(_ to: NWConnection) {
+        to.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+        finished += 1
+        if finished >= 2 { close() }
+    }
+
+    func reply(_ s: String, then: @escaping () -> Void) {
+        client.send(content: Data(s.utf8), completion: .contentProcessed { [self] e in
+            if closed { return }
+            if e != nil { close() } else { then() }
+        })
+    }
+
+    func fail(_ why: String) {
+        if closed { return }
+        log(why)
+        if !established {
+            established = true
+            reply("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n") { [self] in close() }
+        } else {
+            close()
+        }
+    }
+
+    func close() {
+        if closed { return }
+        closed = true
+        client.cancel()
+        upstream?.cancel()
+        onClose?()
+        onClose = nil
+    }
+}
