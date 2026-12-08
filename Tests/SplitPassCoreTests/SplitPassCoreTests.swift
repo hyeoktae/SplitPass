@@ -56,6 +56,16 @@ final class TLSFragmenterTests: XCTestCase {
 }
 
 final class BypassParseTests: XCTestCase {
+    func testValidate() {
+        XCTAssertNil(SystemProxy.validateBypassEntry("*.example.com", existing: []))
+        XCTAssertNil(SystemProxy.validateBypassEntry("10.1.0.0/16", existing: []))
+        XCTAssertNotNil(SystemProxy.validateBypassEntry("  ", existing: []))
+        XCTAssertNotNil(SystemProxy.validateBypassEntry("a b.com", existing: []))
+        XCTAssertNotNil(SystemProxy.validateBypassEntry("한글.com", existing: []))
+        XCTAssertNotNil(SystemProxy.validateBypassEntry("A.example.com", existing: ["a.example.com"]))
+        XCTAssertNotNil(SystemProxy.validateBypassEntry("*.ts.net", existing: []))
+    }
+
     func testParse() {
         let t = "*.example.com\n# comment\nbank.example.kr, 10.1.0.0/16  # office\n\n  intranet "
         XCTAssertEqual(SystemProxy.parseBypass(t), ["*.example.com", "bank.example.kr", "10.1.0.0/16", "intranet"])

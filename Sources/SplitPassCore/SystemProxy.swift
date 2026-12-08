@@ -60,6 +60,21 @@ public enum SystemProxy {
         return e
     }
 
+    /// nil when `entry` is a usable bypass entry, else a short Korean reason.
+    public static func validateBypassEntry(_ entry: String, existing: [String]) -> String? {
+        let e = entry.trimmingCharacters(in: .whitespaces)
+        if e.isEmpty { return "주소를 입력하세요." }
+        if e.count > 253 { return "너무 깁니다." }
+        if e.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return "공백 없이 하나씩 입력하세요." }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_*:/[]")
+        if e.unicodeScalars.contains(where: { !allowed.contains($0) }) {
+            return "영문 도메인, IP, *, / 만 쓸 수 있습니다. (한글 도메인은 punycode로)"
+        }
+        if existing.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "이미 목록에 있습니다." }
+        if bypass.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "기본 제외 항목에 이미 있습니다." }
+        return nil
+    }
+
     /// Splits user text (lines, commas, spaces) into bypass entries; "#" starts a comment.
     public static func parseBypass(_ text: String) -> [String] {
         text.components(separatedBy: .newlines)

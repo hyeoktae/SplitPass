@@ -79,4 +79,6 @@ func onReady(app *App) {
 
 func port(a *App) int { return a.port }
 
-func openEditor(path string) error { return exec.Command("notepad.exe", path).Run() }
+func openURL(u string) error {
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+}

@@ -28,6 +28,14 @@ if let i = args.firstIndex(of: "--render-menu-icon"), i + 1 < args.count {   // 
     }
     exit(0)
 }
+if let i = args.firstIndex(of: "--preview-bypass-ui"), i + 1 < args.count {   // dev aid: screenshot the window
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let sample = args.contains("--empty") ? [] : ["*.example.com", "bank.example.kr", "10.1.0.0/16", "intranet.local"]
+    let c = BypassWindowController(store: BypassStore(preview: sample))
+    c.preview(to: args[i + 1], dark: args.contains("--dark"))
+    app.run()
+}
 if args.contains("--headless") {         // proxy only, system settings untouched
     let server = ProxyServer(port: proxyPort, wifiOnly: args.contains("--wifi-only"))
     server.log = { print($0) }
@@ -71,12 +79,44 @@ func menuIcon(on: Bool) -> NSImage {
     return img
 }
 
+/// Per-user LaunchAgent pointing at this app copy: starts at login, relaunches after a crash (not after Quit).
+enum LoginItem {
+    static let label = "io.github.hyeoktae.splitpass"
+    static var plistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+    static var isOn: Bool { FileManager.default.fileExists(atPath: plistURL.path) }
+
+    static func set(_ on: Bool) {
+        guard on else { try? FileManager.default.removeItem(at: plistURL); return }
+        guard let exe = Bundle.main.executablePath else { return }
+        let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SplitPass.log").path
+        let plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": [exe],
+            "RunAtLoad": true,
+            "KeepAlive": ["SuccessfulExit": false],
+            "LimitLoadToSessionType": "Aqua",
+            "StandardErrorPath": log,
+        ]
+        try? FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+            try? data.write(to: plistURL)
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let server = ProxyServer(port: proxyPort)
     var item: NSStatusItem!
     var isOn = false          // user wants it on
     var listening = false
     var sigterm: DispatchSourceSignal?
+    lazy var bypassWindow: BypassWindowController = {
+        let c = BypassWindowController()
+        c.store.onChange = { [weak self] in self?.apply() }
+        return c
+    }()
     /// All networksetup work runs here, one change at a time, off the main run loop.
     let proxyQueue = DispatchQueue(label: "splitpass.sysproxy")
     var applied: Bool?   // touched only on proxyQueue
@@ -87,6 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // One instance only: a second copy would fight over the port and the system proxy.
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0 != .current }) {
+            exit(0)
+        }
+        if !UserDefaults.standard.bool(forKey: "didFirstRun") {
+            // A crash leaves the system proxy pointing at a dead port; starting at login (KeepAlive) repairs that.
+            UserDefaults.standard.set(true, forKey: "didFirstRun")
+            LoginItem.set(true)
+        }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         server.log = { NSLog("SplitPass: %@", $0) }
         server.onListening = { [weak self] up in
@@ -143,35 +193,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let n = userBypass.count
         menu.addItem(withTitle: n == 0 ? "제외 목록 편집…" : "제외 목록 편집… (\(n)개)", action: #selector(editBypass), keyEquivalent: "e").target = self
+        let login = NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = LoginItem.isOn ? .on : .off
+        menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(withTitle: "종료 (프록시 설정 원복)", action: #selector(quit), keyEquivalent: "q").target = self
         item.menu = menu
     }
 
     @objc func toggle() { setOn(!isOn) }
+    @objc func toggleLogin() { LoginItem.set(!LoginItem.isOn); refresh() }
 
     /// Sites/addresses that skip SplitPass and connect directly.
-    @objc func editBypass() {
-        let alert = NSAlert()
-        alert.messageText = "제외 목록"
-        alert.informativeText = "여기 적은 주소는 SplitPass를 거치지 않고 바로 연결합니다.\n한 줄에 하나씩 (쉼표도 가능). 예: *.example.com, bank.example.kr, 10.0.0.0/8\nTailscale(*.ts.net, 100.64.0.0/10)과 내부망 주소는 이미 기본으로 제외됩니다."
-        let scroll = NSTextView.scrollableTextView()
-        scroll.frame = NSRect(x: 0, y: 0, width: 380, height: 180)
-        scroll.borderType = .bezelBorder
-        let text = scroll.documentView as! NSTextView
-        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        text.isAutomaticQuoteSubstitutionEnabled = false
-        text.isAutomaticDashSubstitutionEnabled = false
-        text.string = userBypass.joined(separator: "\n")
-        alert.accessoryView = scroll
-        alert.addButton(withTitle: "저장")
-        alert.addButton(withTitle: "취소")
-        alert.window.initialFirstResponder = text
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        userBypass = SystemProxy.parseBypass(text.string)
-        apply()
-    }
+    @objc func editBypass() { bypassWindow.show() }
     @objc func quit() { shutdown() }
 
     func shutdown() {

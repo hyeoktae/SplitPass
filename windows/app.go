@@ -25,6 +25,7 @@ type App struct {
 	applied   *bool
 	bypass    []string   // extra bypass entries last applied
 	applyMu   sync.Mutex // serializes registry changes
+	ui        *UI
 	onChange  func()
 }
 
@@ -130,13 +131,18 @@ func (a *App) apply() {
 	}
 }
 
-// EditBypass opens the exclusion list in Notepad and applies it once Notepad closes.
+// EditBypass opens the exclusion-list page in the default browser.
 func (a *App) EditBypass() {
-	p := ensureBypassFile()
-	if err := openEditor(p); err != nil {
-		log.Printf("editor: %v", err)
+	if a.ui == nil {
+		a.ui = &UI{app: a}
 	}
-	a.apply()
+	u, err := a.ui.URL()
+	if err == nil {
+		err = openURL(u)
+	}
+	if err != nil {
+		log.Printf("bypass ui: %v", err)
+	}
 }
 
 // Shutdown restores the system proxy and stops the server.

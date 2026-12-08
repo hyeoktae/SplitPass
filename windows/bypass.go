@@ -8,28 +8,19 @@ import (
 	"splitpass/sysproxy"
 )
 
-const bypassHeader = `# SplitPass 제외 목록 — 여기 적은 주소는 SplitPass를 거치지 않고 바로 연결합니다.
-# 한 줄에 하나씩. 와일드카드 사용 가능 (Windows는 CIDR 표기를 지원하지 않습니다).
-# 예:
-#   *.example.com
-#   bank.example.kr
-#   10.1.*
-# Tailscale(100.*, *.ts.net)과 내부망 주소는 이미 기본으로 제외됩니다.
-# 저장하고 메모장을 닫으면 바로 적용됩니다.
-
-`
+const bypassHeader = "# SplitPass 제외 목록 (앱의 '제외 목록 편집' 화면에서 관리됩니다)\n"
 
 func bypassPath() string { return filepath.Join(sysproxy.StateDir(), "bypass.txt") }
 
-// ParseBypass reads entries from user text: one per line (commas/spaces also split), "#" starts a comment.
+// ParseBypass reads entries from user text: one per line (commas/semicolons/spaces also split), "#" starts a comment.
 func ParseBypass(text string) []string {
 	var out []string
 	text = strings.TrimPrefix(text, "\ufeff")
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.SplitN(line, "#", 2)[0]
-		for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r' }) {
-			out = append(out, f)
-		}
+		out = append(out, strings.FieldsFunc(line, func(r rune) bool {
+			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r'
+		})...)
 	}
 	return out
 }
@@ -42,11 +33,35 @@ func loadBypass() []string {
 	return ParseBypass(string(b))
 }
 
-// ensureBypassFile creates the list file with instructions if it does not exist yet.
-func ensureBypassFile() string {
-	p := bypassPath()
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		os.WriteFile(p, []byte("\ufeff"+bypassHeader), 0o644) // BOM so Notepad opens it as UTF-8
+func saveBypass(entries []string) error {
+	return os.WriteFile(bypassPath(), []byte(bypassHeader+strings.Join(entries, "\n")+"\n"), 0o644)
+}
+
+// ValidateBypass returns "" when entry is usable as a WinINet ProxyOverride entry, else a Korean reason.
+func ValidateBypass(e string, existing []string) string {
+	switch {
+	case e == "":
+		return "주소를 입력하세요."
+	case len(e) > 253:
+		return "너무 깁니다."
+	case strings.Contains(e, "/"):
+		return "Windows는 10.0.0.0/8 같은 표기를 지원하지 않습니다. 10.* 처럼 입력하세요."
 	}
-	return p
+	for _, r := range e {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(".-_*:[]", r)
+		if !ok {
+			return "영문 도메인, IP, * 만 쓸 수 있습니다. (한글 도메인은 punycode로)"
+		}
+	}
+	for _, x := range existing {
+		if strings.EqualFold(x, e) {
+			return "이미 목록에 있습니다."
+		}
+	}
+	for _, x := range strings.Split(sysproxy.Bypass, ";") {
+		if strings.EqualFold(x, e) {
+			return "기본 제외 항목에 이미 있습니다."
+		}
+	}
+	return ""
 }
