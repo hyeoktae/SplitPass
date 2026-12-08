@@ -1,8 +1,11 @@
 package proxy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -124,16 +127,31 @@ func CloseResponseHead(head string) string {
 	return strings.Join(append(out, "Connection: close", "", ""), "\r\n")
 }
 
-// IsBlockRedirect reports whether a plain-HTTP response head is the censorship redirect (block.example).
-func IsBlockRedirect(head string) bool {
-	lines := strings.Split(strings.ToLower(head), "\r\n")
-	if !strings.HasPrefix(lines[0], "http/") || !strings.Contains(lines[0], " 30") {
+// BlockPageHostHashes holds the SHA-256 (hex) of known block-page host names. Stored as hashes so the
+// source does not carry the names.
+var BlockPageHostHashes = map[string]bool{"f3226a8f5ffe8167f0a65777c67996988ec4d9aa56a4cbaffc774e67f7f47790": true}
+
+// IsBlockRedirect reports whether a plain-HTTP response head is a 30x redirect to a known block page.
+func IsBlockRedirect(head string) bool { return isBlockRedirect(head, BlockPageHostHashes) }
+
+func isBlockRedirect(head string, hosts map[string]bool) bool {
+	lines := strings.Split(head, "\r\n")
+	if !strings.HasPrefix(strings.ToLower(lines[0]), "http/") || !strings.Contains(lines[0], " 30") {
 		return false
 	}
 	for _, l := range lines[1:] {
-		if strings.HasPrefix(l, "location:") && strings.Contains(l, "block.example") {
+		k, v, ok := strings.Cut(l, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "location") {
+			continue
+		}
+		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.Hostname() != "" && hosts[hostHash(u.Hostname())] {
 			return true
 		}
 	}
 	return false
+}
+
+func hostHash(h string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(h)))
+	return hex.EncodeToString(sum[:])
 }

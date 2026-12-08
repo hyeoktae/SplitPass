@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// First request a client sends to an HTTP proxy.
 public struct ProxyRequest: Equatable {
@@ -30,11 +31,24 @@ public struct ProxyRequest: Equatable {
         return (kept + ["Connection: close", "", ""]).joined(separator: "\r\n")
     }
 
-    /// True when a plain-HTTP response head is the censorship redirect (block.example).
-    public static func isBlockRedirect(_ head: String) -> Bool {
-        let lines = head.lowercased().components(separatedBy: "\r\n")
-        guard let status = lines.first, status.hasPrefix("http/"), status.contains(" 30") else { return false }
-        return lines.contains { $0.hasPrefix("location:") && $0.contains("block.example") }
+    /// SHA-256 (hex) of the host names of known block pages. Stored as hashes so the source does not carry the names.
+    public static let blockPageHostHashes: Set<String> = ["f3226a8f5ffe8167f0a65777c67996988ec4d9aa56a4cbaffc774e67f7f47790"]
+
+    /// True when a plain-HTTP response head is a 30x redirect to a known block page.
+    public static func isBlockRedirect(_ head: String, blockHosts: Set<String> = blockPageHostHashes) -> Bool {
+        let lines = head.components(separatedBy: "\r\n")
+        guard let status = lines.first?.lowercased(), status.hasPrefix("http/"), status.contains(" 30") else { return false }
+        for line in lines.dropFirst() {
+            let kv = line.split(separator: ":", maxSplits: 1)
+            guard kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).lowercased() == "location",
+                  let host = URL(string: kv[1].trimmingCharacters(in: .whitespaces))?.host else { continue }
+            if blockHosts.contains(sha256Hex(host.lowercased())) { return true }
+        }
+        return false
+    }
+
+    public static func sha256Hex(_ s: String) -> String {
+        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     public static func parse(_ head: String) -> ProxyRequest? {

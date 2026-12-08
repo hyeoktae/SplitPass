@@ -12,7 +12,7 @@ The app follows the system language: Korean on a Korean system, English everywhe
 ## How it works
 - Runs an HTTP proxy (CONNECT + plain HTTP) on `127.0.0.1:18443` and points the OS system proxy at it.
 - Sends the first packet of each HTTPS connection (the TLS ClientHello) **split in the middle of the SNI host name, as two TLS records in two TCP sends**. Filters that never see the whole name in one piece let it through. Encryption and certificates are not touched.
-- On plain HTTP, a blocking redirect (`block.example`) is answered with a 307 redirect to the same URL over HTTPS.
+- On plain HTTP, a redirect to the government block page is answered with a 307 redirect to the same URL over HTTPS.
 - No outside servers: everything happens on your computer.
 - Security: the proxy only listens on loopback and refuses connections to this computer (127.x, ::1) and link-local addresses.
 

@@ -127,9 +127,14 @@ final class ProxyRequestTests: XCTestCase {
     func testHTTPSUpgradeURLAndBlockDetection() {
         let r = ProxyRequest.parse("GET http://blocked.example.com/list?p=2 HTTP/1.1\r\nHost: blocked.example.com\r\n\r\n")!
         XCTAssertEqual(r.httpsURL, "https://blocked.example.com/list?p=2")
-        XCTAssertTrue(ProxyRequest.isBlockRedirect("HTTP/1.0 302 Redirect\r\nLocation: http://block.example/i11.html\r\n\r\n"))
-        XCTAssertFalse(ProxyRequest.isBlockRedirect("HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n"))
-        XCTAssertFalse(ProxyRequest.isBlockRedirect("HTTP/1.1 200 OK\r\nX-Note: block.example\r\n\r\n"))
+        let hosts: Set<String> = [ProxyRequest.sha256Hex("block.example")]
+        XCTAssertTrue(ProxyRequest.isBlockRedirect("HTTP/1.0 302 Redirect\r\nLocation: http://block.example/i11.html\r\n\r\n", blockHosts: hosts))
+        XCTAssertTrue(ProxyRequest.isBlockRedirect("HTTP/1.1 301 Moved\r\nlocation: http://BLOCK.example:80/\r\n\r\n", blockHosts: hosts))
+        XCTAssertFalse(ProxyRequest.isBlockRedirect("HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n", blockHosts: hosts))
+        XCTAssertFalse(ProxyRequest.isBlockRedirect("HTTP/1.1 302 Found\r\nLocation: http://block.example.com/\r\n\r\n", blockHosts: hosts))
+        XCTAssertFalse(ProxyRequest.isBlockRedirect("HTTP/1.1 200 OK\r\nLocation: http://block.example/\r\n\r\n", blockHosts: hosts))
+        XCTAssertEqual(ProxyRequest.blockPageHostHashes.count, 1)
+        XCTAssertTrue(ProxyRequest.blockPageHostHashes.allSatisfy { $0.count == 64 })
     }
 
     func testRejectsGarbage() {

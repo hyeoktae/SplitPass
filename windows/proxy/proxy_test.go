@@ -98,11 +98,27 @@ func TestParseHTTP(t *testing.T) {
 }
 
 func TestBlockRedirect(t *testing.T) {
-	if !IsBlockRedirect("HTTP/1.0 302 Redirect\r\nLocation: http://block.example/i11.html\r\n\r\n") {
+	hosts := map[string]bool{hostHash("block.example"): true}
+	if !isBlockRedirect("HTTP/1.0 302 Redirect\r\nLocation: http://block.example/i11.html\r\n\r\n", hosts) ||
+		!isBlockRedirect("HTTP/1.1 301 Moved\r\nlocation: http://BLOCK.example:80/\r\n\r\n", hosts) {
 		t.Fatal("missed block")
 	}
-	if IsBlockRedirect("HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n") || IsBlockRedirect("HTTP/1.1 200 OK\r\nX: block.example\r\n\r\n") {
-		t.Fatal("false positive")
+	for _, h := range []string{
+		"HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n",
+		"HTTP/1.1 302 Found\r\nLocation: http://block.example.com/\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nLocation: http://block.example/\r\n\r\n",
+	} {
+		if isBlockRedirect(h, hosts) {
+			t.Fatalf("false positive: %q", h)
+		}
+	}
+	if len(BlockPageHostHashes) != 1 {
+		t.Fatal("block-page hash list changed")
+	}
+	for k := range BlockPageHostHashes {
+		if len(k) != 64 {
+			t.Fatalf("bad hash %q", k)
+		}
 	}
 	if _, err := ParseRequest("hello\r\n\r\n"); err == nil {
 		t.Fatal("garbage accepted")
