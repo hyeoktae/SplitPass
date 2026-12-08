@@ -15,13 +15,13 @@ public enum SystemProxy {
     public static let defaultBypass: [DefaultBypass] = [
         .init(id: "loopback", group: "이 컴퓨터", label: "localhost · 127.0.0.1 · ::1", entries: ["localhost", "127.0.0.1", "::1"], locked: true),
         .init(id: "ts-dns", group: "Tailscale", label: "*.ts.net", entries: ["*.ts.net"], locked: false),
-        .init(id: "ts-v4", group: "Tailscale", label: "100.64.0.0/10", entries: ["100.64.0.0/10"], locked: false),
+        .init(id: "ts-v4", group: "Tailscale", label: "100.64.*.* ~ 100.127.*.*", entries: ["100.64.0.0/10"], locked: false),
         .init(id: "ts-v6", group: "Tailscale", label: "fd7a:115c:a1e0::/48", entries: ["fd7a:115c:a1e0::/48"], locked: false),
-        .init(id: "lan-10", group: "내부망", label: "10.0.0.0/8", entries: ["10.0.0.0/8"], locked: false),
-        .init(id: "lan-172", group: "내부망", label: "172.16.0.0/12", entries: ["172.16.0.0/12"], locked: false),
-        .init(id: "lan-192", group: "내부망", label: "192.168.0.0/16", entries: ["192.168.0.0/16"], locked: false),
+        .init(id: "lan-10", group: "내부망", label: "10.*.*.*", entries: ["10.0.0.0/8"], locked: false),
+        .init(id: "lan-172", group: "내부망", label: "172.16.*.* ~ 172.31.*.*", entries: ["172.16.0.0/12"], locked: false),
+        .init(id: "lan-192", group: "내부망", label: "192.168.*.*", entries: ["192.168.0.0/16"], locked: false),
         .init(id: "mdns", group: "내부망", label: "*.local", entries: ["*.local"], locked: false),
-        .init(id: "linklocal", group: "내부망", label: "169.254.0.0/16", entries: ["169.254/16"], locked: false),
+        .init(id: "linklocal", group: "내부망", label: "169.254.*.*", entries: ["169.254/16"], locked: false),
     ]
 
     /// Every built-in entry (for duplicate checks).

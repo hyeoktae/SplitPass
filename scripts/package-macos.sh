@@ -7,7 +7,7 @@ BIN="${1:-$ROOT/.build/out/Products/Debug/SplitPass}"
 VER="${2:-$(cat "$ROOT/VERSION")}"
 [ -x "$BIN" ] || { echo "build first: swift build --arch arm64 --arch x86_64"; exit 1; }
 APP="$ROOT/dist/SplitPass.app"
-rm -rf "$APP" "$ROOT/dist/SplitPass-macOS.zip"
+rm -rf "$APP" "$ROOT/dist/SplitPass-macOS.zip" "$ROOT/dist/SplitPass-macOS.dmg"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SplitPass"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
@@ -29,4 +29,12 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 codesign --force -s - "$APP"
 (cd "$ROOT/dist" && ditto -c -k --norsrc --noextattr --keepParent SplitPass.app SplitPass-macOS.zip)
+
+# Drag-to-install disk image: SplitPass.app + Applications shortcut
+STAGE="$(mktemp -d)"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$ROOT/dist/SplitPass-macOS.dmg"
+hdiutil create -quiet -volname "SplitPass" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$ROOT/dist/SplitPass-macOS.dmg"
+rm -rf "$STAGE"
 echo "$APP"

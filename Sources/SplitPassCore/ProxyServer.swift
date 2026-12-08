@@ -123,7 +123,10 @@ final class ProxySession {
         connect(req.host, req.port) { [self] up in
             switch req.kind {
             case .connect:
-                reply("HTTP/1.1 200 Connection Established\r\n\r\n") { [self] in firstFlight(up) }
+                reply("HTTP/1.1 200 Connection Established\r\n\r\n") { [self] in
+                    pump(from: up, to: client)   // server-speaks-first protocols must not wait for the client
+                    firstFlight(up)
+                }
             case .http:
                 var chunks = [req.forwardHead]
                 if let s = req.splitAt, s > 0, s < req.forwardHead.count {
@@ -170,13 +173,13 @@ final class ProxySession {
             if buf.count >= total || total > 20_000 {
                 let chunks = TLSFragmenter.fragment(buf)
                 buf = []
-                send(chunks, to: up) { [self] in startPumps(up) }
+                send(chunks, to: up) { [self] in pump(from: client, to: up) }
                 return
             }
         } else if !buf.isEmpty && !(buf[0] == 0x16 && buf.count < 5) {
             let chunk = buf
             buf = []
-            send([chunk], to: up) { [self] in startPumps(up) }   // not TLS: pass through
+            send([chunk], to: up) { [self] in pump(from: client, to: up) }   // not TLS: pass through
             return
         }
         client.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
@@ -232,11 +235,6 @@ final class ProxySession {
     }
 
     // MARK: relay
-
-    func startPumps(_ up: NWConnection) {
-        pump(from: client, to: up)
-        pump(from: up, to: client)
-    }
 
     func pump(from: NWConnection, to: NWConnection) {
         from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
