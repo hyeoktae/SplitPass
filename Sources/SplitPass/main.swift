@@ -37,10 +37,14 @@ if let i = args.firstIndex(of: "--preview-bypass-ui"), i + 1 < args.count {   //
     app.run()
 }
 if args.contains("--headless") {         // proxy only, system settings untouched
-    let server = ProxyServer(port: proxyPort, wifiOnly: args.contains("--wifi-only"))
+    setvbuf(stdout, nil, _IOLBF, 0)   // line-buffered log even when piped
+    var port = proxyPort
+    if let i = args.firstIndex(of: "--port"), i + 1 < args.count, let p = UInt16(args[i + 1]) { port = p }
+    let server = ProxyServer(port: port, wifiOnly: args.contains("--wifi-only"))
+    if args.contains("--short-timeouts") { server.idleTimeout = 20; server.halfCloseGrace = 3; server.logSessionCount = true }   // test aid
     server.log = { print($0) }
     do { try server.start() } catch { print("start failed: \(error)"); exit(1) }
-    print("SplitPass listening on 127.0.0.1:\(proxyPort)")
+    print("SplitPass listening on 127.0.0.1:\(port)")
     dispatchMain()
 }
 

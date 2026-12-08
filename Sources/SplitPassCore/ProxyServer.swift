@@ -30,6 +30,12 @@ public final class ProxyServer {
     var listener: NWListener?
     var sessions: [ObjectIdentifier: ProxySession] = [:]
     public var log: (String) -> Void = { _ in }
+    /// A tunnel with no data either way for this long is closed (matches the Windows version).
+    public var idleTimeout: TimeInterval = 600
+    /// After one side has closed, the rest is closed once quiet for this long (a dead peer never sends FIN).
+    public var halfCloseGrace: TimeInterval = 30
+    /// Test aid: log the live session count whenever it changes.
+    public var logSessionCount = false
     /// Called on the main queue: true when listening, false when the listener failed (it retries every second).
     public var onListening: (Bool) -> Void = { _ in }
 
@@ -71,10 +77,17 @@ public final class ProxyServer {
     }
 
     func accept(_ c: NWConnection) {
-        let s = ProxySession(client: c, wifiOnly: wifiOnly, log: log)
+        let s = ProxySession(client: c, wifiOnly: wifiOnly, log: log, idleTimeout: idleTimeout, halfCloseGrace: halfCloseGrace)
         let id = ObjectIdentifier(s)
         sessions[id] = s
-        s.onClose = { [weak self] in self?.queue.async { self?.sessions[id] = nil } }
+        if logSessionCount { log("sessions: \(sessions.count)") }
+        s.onClose = { [weak self] in
+            self?.queue.async {
+                guard let self else { return }
+                self.sessions[id] = nil
+                if self.logSessionCount { self.log("sessions: \(self.sessions.count)") }
+            }
+        }
         s.start()
     }
 }
@@ -90,12 +103,18 @@ final class ProxySession {
     var closed = false
     var finished = 0
     var onClose: (() -> Void)?
+    let idleTimeout: TimeInterval
+    let halfCloseGrace: TimeInterval
+    var lastActive = DispatchTime.now()
     static let maxHead = 64 * 1024
 
-    init(client: NWConnection, wifiOnly: Bool, log: @escaping (String) -> Void) {
+    init(client: NWConnection, wifiOnly: Bool, log: @escaping (String) -> Void,
+         idleTimeout: TimeInterval, halfCloseGrace: TimeInterval) {
         self.client = client
         self.wifiOnly = wifiOnly
         self.log = log
+        self.idleTimeout = idleTimeout
+        self.halfCloseGrace = halfCloseGrace
     }
 
     func start() {
@@ -110,6 +129,17 @@ final class ProxySession {
         // a client that never finishes its request (or never gets an upstream) is dropped
         queue.asyncAfter(deadline: .now() + 30) { [weak self] in
             if let self, !self.established { self.close() }
+        }
+        checkIdle(after: idleTimeout)
+    }
+
+    /// One timer per session, re-armed for the remaining time, so a busy tunnel costs no extra wakeups.
+    func checkIdle(after s: TimeInterval) {
+        queue.asyncAfter(deadline: .now() + s) { [weak self] in
+            guard let self, !self.closed else { return }
+            let limit = self.finished > 0 ? self.halfCloseGrace : self.idleTimeout
+            let quiet = Double(DispatchTime.now().uptimeNanoseconds - self.lastActive.uptimeNanoseconds) / 1e9
+            if quiet >= limit { self.close() } else { self.checkIdle(after: limit - quiet) }
         }
     }
 
@@ -171,6 +201,10 @@ final class ProxySession {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.connectionTimeout = 15
+        tcp.enableKeepalive = true   // notice an upstream that vanished (sleep, Wi-Fi change)
+        tcp.keepaliveIdle = 60
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         params.preferNoProxies = true   // never route our own upstream through the system proxy (= ourselves)
         if wifiOnly { params.requiredInterfaceType = .wifi }
@@ -273,6 +307,7 @@ final class ProxySession {
         from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, err in
             if closed { return }
             if let data, !data.isEmpty {
+                lastActive = .now()
                 to.send(content: data, completion: .contentProcessed { [self] e in
                     if closed { return }
                     if e != nil { close(); return }
@@ -289,7 +324,8 @@ final class ProxySession {
     func finish(_ to: NWConnection) {
         to.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
         finished += 1
-        if finished >= 2 { close() }
+        lastActive = .now()
+        if finished >= 2 { close() } else { checkIdle(after: halfCloseGrace) }
     }
 
     func reply(_ s: String, then: @escaping () -> Void) {
