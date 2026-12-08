@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/.build/out/Products/Debug/SplitPass}"
-VER="${2:-0.1.0}"
+VER="${2:-$(cat "$ROOT/VERSION")}"
 [ -x "$BIN" ] || { echo "build first: swift build --arch arm64 --arch x86_64"; exit 1; }
 APP="$ROOT/dist/SplitPass.app"
 rm -rf "$APP" "$ROOT/dist/SplitPass-macOS.zip"

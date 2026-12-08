@@ -3,11 +3,36 @@ import CFNetwork
 
 /// Points macOS system HTTP/HTTPS proxy at the local proxy, and restores the previous settings.
 public enum SystemProxy {
-    public static let bypass = [
-        "*.local", "169.254/16", "localhost", "127.0.0.1", "::1",
-        "*.ts.net", "100.64.0.0/10", "fd7a:115c:a1e0::/48",
-        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    /// A built-in bypass group the user can switch off (except `locked`).
+    public struct DefaultBypass: Identifiable, Hashable {
+        public let id: String
+        public let group: String
+        public let label: String
+        public let entries: [String]
+        public let locked: Bool
+    }
+
+    public static let defaultBypass: [DefaultBypass] = [
+        .init(id: "loopback", group: "이 컴퓨터", label: "localhost · 127.0.0.1 · ::1", entries: ["localhost", "127.0.0.1", "::1"], locked: true),
+        .init(id: "ts-dns", group: "Tailscale", label: "*.ts.net", entries: ["*.ts.net"], locked: false),
+        .init(id: "ts-v4", group: "Tailscale", label: "100.64.0.0/10", entries: ["100.64.0.0/10"], locked: false),
+        .init(id: "ts-v6", group: "Tailscale", label: "fd7a:115c:a1e0::/48", entries: ["fd7a:115c:a1e0::/48"], locked: false),
+        .init(id: "lan-10", group: "내부망", label: "10.0.0.0/8", entries: ["10.0.0.0/8"], locked: false),
+        .init(id: "lan-172", group: "내부망", label: "172.16.0.0/12", entries: ["172.16.0.0/12"], locked: false),
+        .init(id: "lan-192", group: "내부망", label: "192.168.0.0/16", entries: ["192.168.0.0/16"], locked: false),
+        .init(id: "mdns", group: "내부망", label: "*.local", entries: ["*.local"], locked: false),
+        .init(id: "linklocal", group: "내부망", label: "169.254.0.0/16", entries: ["169.254/16"], locked: false),
     ]
+
+    /// Every built-in entry (for duplicate checks).
+    public static var bypass: [String] { defaultBypass.flatMap(\.entries) }
+
+    /// Effective bypass list: enabled built-ins (locked ones always) + user entries.
+    public static func bypassList(disabled: Set<String>, extra: [String]) -> [String] {
+        var out = defaultBypass.filter { $0.locked || !disabled.contains($0.id) }.flatMap(\.entries)
+        for e in extra where !out.contains(e) { out.append(e) }
+        return out
+    }
 
     struct Saved: Codable {
         var service: String
@@ -71,7 +96,7 @@ public enum SystemProxy {
             return "영문 도메인, IP, *, / 만 쓸 수 있습니다. (한글 도메인은 punycode로)"
         }
         if existing.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "이미 목록에 있습니다." }
-        if bypass.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "기본 제외 항목에 이미 있습니다." }
+        if bypass.contains(where: { $0.caseInsensitiveCompare(e) == .orderedSame }) { return "기본 제외 항목에 있습니다. 아래 체크박스로 켜고 끄세요." }
         return nil
     }
 
@@ -84,7 +109,7 @@ public enum SystemProxy {
             .filter { !$0.isEmpty }
     }
 
-    public static func enable(port: UInt16, extraBypass: [String] = []) {
+    public static func enable(port: UInt16, bypass list: [String]) {
         let svcs = services()
         if !FileManager.default.fileExists(atPath: stateURL.path) {   // keep the oldest snapshot after a crash
             let saved = svcs.map { s -> Saved in
@@ -97,7 +122,7 @@ public enum SystemProxy {
         for s in svcs {
             ns(["-setwebproxy", s, "127.0.0.1", String(port)])
             ns(["-setsecurewebproxy", s, "127.0.0.1", String(port)])
-            ns(["-setproxybypassdomains", s] + bypass + extraBypass.filter { !bypass.contains($0) })
+            ns(["-setproxybypassdomains", s] + list)
         }
     }
 

@@ -48,11 +48,16 @@ func (u *UI) URL() (string, error) {
 	return u.url, nil
 }
 
+type uiDefault struct {
+	sysproxy.DefaultBypass
+	On bool `json:"on"`
+}
+
 type uiState struct {
-	User    []string `json:"user"`
-	Builtin []string `json:"builtin"`
-	Active  bool     `json:"active"`
-	Error   string   `json:"error,omitempty"`
+	User     []string    `json:"user"`
+	Defaults []uiDefault `json:"defaults"`
+	Active   bool        `json:"active"`
+	Error    string      `json:"error,omitempty"`
 }
 
 func (u *UI) state(errMsg string) uiState {
@@ -61,7 +66,11 @@ func (u *UI) state(errMsg string) uiState {
 	if user == nil {
 		user = []string{}
 	}
-	return uiState{User: user, Builtin: strings.Split(sysproxy.Bypass, ";"), Active: on && listening, Error: errMsg}
+	var defs []uiDefault
+	for _, d := range sysproxy.Defaults {
+		defs = append(defs, uiDefault{DefaultBypass: d, On: u.app.DefaultOn(d)})
+	}
+	return uiState{User: user, Defaults: defs, Active: on && listening, Error: errMsg}
 }
 
 func (u *UI) Handler() http.Handler {
@@ -75,27 +84,32 @@ func (u *UI) Handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
 		w.Write([]byte(strings.Replace(uiHTML, "__TOKEN__", u.token, 1)))
 	})
-	api := func(fn func(entry string) string) http.HandlerFunc {
+	type reqBody struct {
+		Entry string `json:"entry"`
+		ID    string `json:"id"`
+		On    bool   `json:"on"`
+	}
+	api := func(fn func(b reqBody) string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Token") != u.token {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			var body struct {
-				Entry string `json:"entry"`
-			}
+			var body reqBody
 			json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
 			msg := ""
 			if fn != nil {
-				msg = fn(strings.TrimSpace(body.Entry))
+				body.Entry = strings.TrimSpace(body.Entry)
+				msg = fn(body)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(u.state(msg))
 		}
 	}
 	mux.HandleFunc("POST /api/state", api(nil))
-	mux.HandleFunc("POST /api/add", api(u.add))
-	mux.HandleFunc("POST /api/remove", api(u.remove))
+	mux.HandleFunc("POST /api/add", api(func(b reqBody) string { return u.add(b.Entry) }))
+	mux.HandleFunc("POST /api/remove", api(func(b reqBody) string { return u.remove(b.Entry) }))
+	mux.HandleFunc("POST /api/default", api(func(b reqBody) string { u.app.SetDefault(b.ID, b.On); return "" }))
 	return mux
 }
 

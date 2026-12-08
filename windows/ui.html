@@ -50,9 +50,13 @@
   .empty { text-align: center; color: var(--muted); padding: 36px 0; }
   details { margin-top: 16px; color: var(--muted); }
   summary { cursor: pointer; }
-  .builtin { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .builtin code { font: 12px Consolas, ui-monospace, monospace; padding: 3px 8px; border-radius: 6px;
-                  border: 1px solid var(--line); background: var(--card); }
+  .groups { margin-top: 12px; display: grid; gap: 14px; }
+  .group h3 { margin: 0 0 4px; font-size: 13px; color: var(--text); }
+  .group h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .group label { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: var(--text); cursor: pointer; }
+  .group label.locked { color: var(--muted); cursor: default; }
+  .group input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent-2); flex: none; padding: 0; }
+  .group code { font: 13px Consolas, ui-monospace, monospace; }
 </style>
 </head>
 <body>
@@ -79,9 +83,9 @@
     <div class="empty" id="empty">아직 추가한 항목이 없습니다</div>
   </section>
 
-  <details>
-    <summary id="builtinTitle">기본 제외 항목 (Tailscale·내부망, 변경 불가)</summary>
-    <div class="builtin" id="builtin"></div>
+  <details id="defaultsBox">
+    <summary id="builtinTitle">기본 제외 항목</summary>
+    <div class="groups" id="groups"></div>
   </details>
 </main>
 <script>
@@ -89,9 +93,9 @@ const TOKEN = "__TOKEN__";
 const $ = id => document.getElementById(id);
 const DEFAULT_HINT = $("hint").textContent;
 
-async function call(path, entry) {
+async function call(path, entry, extra) {
   const r = await fetch(path, { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
-                                body: JSON.stringify({ entry: entry || "" }) });
+                                body: JSON.stringify(Object.assign({ entry: entry || "" }, extra || {})) });
   if (!r.ok) throw new Error("요청 실패 (" + r.status + ")");
   return r.json();
 }
@@ -110,9 +114,25 @@ function render(s) {
     b.onclick = async () => render(await call("/api/remove", e));
     li.append(g, c, b); ul.append(li);
   }
-  const bi = $("builtin"); bi.replaceChildren();
-  for (const e of s.builtin) { const c = document.createElement("code"); c.textContent = e; bi.append(c); }
-  $("builtinTitle").textContent = "기본 제외 항목 " + s.builtin.length + "개 (Tailscale·내부망, 변경 불가)";
+  const NOTES = { "Tailscale": "Tailscale을 쓰지 않으면 꺼도 됩니다.", "내부망": "공유기·사내망·프린터 같은 주소입니다.", "이 컴퓨터": "항상 제외됩니다." };
+  const box = $("groups"); box.replaceChildren();
+  const groups = new Map();
+  for (const d of s.defaults) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
+  for (const [name, items] of groups) {
+    const g = document.createElement("div"); g.className = "group";
+    const h = document.createElement("h3"); h.textContent = name;
+    const sm = document.createElement("small"); sm.textContent = NOTES[name] || ""; h.append(sm); g.append(h);
+    for (const d of items) {
+      const l = document.createElement("label"); if (d.locked) l.className = "locked";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = d.on; cb.disabled = d.locked;
+      cb.onchange = async () => render(await call("/api/default", "", { id: d.id, on: cb.checked }));
+      const c = document.createElement("code"); c.textContent = d.label;
+      l.append(cb, c); if (d.locked) l.append(" 🔒"); g.append(l);
+    }
+    box.append(g);
+  }
+  const onCount = s.defaults.filter(d => d.on).length;
+  $("builtinTitle").textContent = "기본 제외 항목 — " + onCount + "/" + s.defaults.length + "개 사용 중";
   setHint(s.error);
 }
 
@@ -132,6 +152,7 @@ $("form").addEventListener("submit", async ev => {
     if (!s.error) { $("entry").value = ""; $("addBtn").disabled = true; }
   } catch (e) { setHint(e.message); }
 });
+if (location.hash === "#defaults") $("defaultsBox").open = true;
 call("/api/state").then(render).catch(e => setHint(e.message));
 </script>
 </body>

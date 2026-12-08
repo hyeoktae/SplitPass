@@ -5,8 +5,8 @@ package sysproxy
 
 import "os"
 
-func Enable(port int, extra []string) error { return nil }
-func Disable() error                        { return nil }
-func Autostart() bool                       { return false }
-func SetAutostart(on bool) error            { return nil }
-func StateDir() string                      { return os.TempDir() }
+func Enable(port int, bypass []string) error { return nil }
+func Disable() error                         { return nil }
+func Autostart() bool                        { return false }
+func SetAutostart(on bool) error             { return nil }
+func StateDir() string                       { return os.TempDir() }

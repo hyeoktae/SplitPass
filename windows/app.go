@@ -23,15 +23,17 @@ type App struct {
 	on        bool
 	listening bool
 	applied   *bool
-	bypass    []string   // extra bypass entries last applied
-	applyMu   sync.Mutex // serializes registry changes
+	bypass    []string        // extra bypass entries last applied
+	disabled  map[string]bool // built-in bypass groups switched off
+	applyMu   sync.Mutex      // serializes registry changes
 	ui        *UI
 	onChange  func()
 }
 
 type settings struct {
-	On       bool `json:"on"`
-	FirstRun bool `json:"-"`
+	On               bool     `json:"on"`
+	DisabledDefaults []string `json:"disabled_defaults,omitempty"`
+	FirstRun         bool     `json:"-"`
 }
 
 func settingsPath() string { return filepath.Join(sysproxy.StateDir(), "settings.json") }
@@ -47,7 +49,12 @@ func loadSettings() settings {
 }
 
 func (a *App) save() {
-	b, _ := json.Marshal(settings{On: a.on})
+	var dis []string
+	for id := range a.disabled {
+		dis = append(dis, id)
+	}
+	slices.Sort(dis)
+	b, _ := json.Marshal(settings{On: a.on, DisabledDefaults: dis})
 	os.WriteFile(settingsPath(), b, 0o644)
 }
 
@@ -57,7 +64,11 @@ func NewApp(port int) *App {
 		// A crash leaves the system proxy pointing at a dead port; starting at sign-in repairs that.
 		sysproxy.SetAutostart(true)
 	}
-	return &App{port: port, on: s.On}
+	dis := map[string]bool{}
+	for _, id := range s.DisabledDefaults {
+		dis[id] = true
+	}
+	return &App{port: port, on: s.On, disabled: dis}
 }
 
 // Start runs the proxy, retrying every second while the port is taken.
@@ -110,7 +121,9 @@ func (a *App) apply() {
 	defer a.applyMu.Unlock()
 	on, listening := a.State()
 	want := on && listening
-	extra := loadBypass()
+	a.mu.Lock()
+	extra := sysproxy.BypassList(a.disabled, loadBypass())
+	a.mu.Unlock()
 	if a.applied == nil || *a.applied != want || (want && !slices.Equal(extra, a.bypass)) {
 		var err error
 		if want {
@@ -129,6 +142,33 @@ func (a *App) apply() {
 	if a.onChange != nil {
 		a.onChange()
 	}
+}
+
+// DefaultOn reports whether a built-in bypass group is in use.
+func (a *App) DefaultOn(d sysproxy.DefaultBypass) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return d.Locked || !a.disabled[d.ID]
+}
+
+// SetDefault switches a built-in bypass group on or off (locked groups stay on).
+func (a *App) SetDefault(id string, on bool) {
+	a.mu.Lock()
+	if a.disabled == nil {
+		a.disabled = map[string]bool{}
+	}
+	for _, d := range sysproxy.Defaults {
+		if d.ID == id && !d.Locked {
+			if on {
+				delete(a.disabled, id)
+			} else {
+				a.disabled[id] = true
+			}
+		}
+	}
+	a.save()
+	a.mu.Unlock()
+	a.apply()
 }
 
 // EditBypass opens the exclusion-list page in the default browser.

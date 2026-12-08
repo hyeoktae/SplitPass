@@ -51,4 +51,19 @@ func TestUI(t *testing.T) {
 	if _, body = call(t, h, "/api/remove", "tok", "*.example.com"); !strings.Contains(body, `"user":["bank.example.kr"]`) {
 		t.Fatalf("remove: %s", body)
 	}
+
+	req := httptest.NewRequest("POST", "/api/default", strings.NewReader(`{"id":"ts-v4","on":false}`))
+	req.Header.Set("X-Token", "tok")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"id":"ts-v4","group":"Tailscale","label":"100.*","locked":false,"on":false`) {
+		t.Fatalf("toggle: %s", rec.Body.String())
+	}
+	req = httptest.NewRequest("POST", "/api/default", strings.NewReader(`{"id":"loopback","on":false}`))
+	req.Header.Set("X-Token", "tok")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"id":"loopback","group":"이 컴퓨터","label":"localhost · 127.*","locked":true,"on":true`) {
+		t.Fatalf("locked toggled: %s", rec.Body.String())
+	}
 }

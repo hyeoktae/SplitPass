@@ -5,6 +5,7 @@ import SplitPassCore
 /// User exclusion list (UserDefaults "bypass"); every change is saved and applied right away.
 final class BypassStore: ObservableObject {
     @Published private(set) var entries: [String]
+    @Published private(set) var disabledDefaults: Set<String>
     var onChange: () -> Void = {}
 
     private let persist: Bool
@@ -12,6 +13,15 @@ final class BypassStore: ObservableObject {
     init(preview: [String]? = nil) {
         persist = preview == nil
         entries = preview ?? UserDefaults.standard.stringArray(forKey: "bypass") ?? []
+        disabledDefaults = preview == nil ? Set(UserDefaults.standard.stringArray(forKey: "disabledDefaults") ?? []) : ["ts-v6"]
+    }
+
+    func isOn(_ d: SystemProxy.DefaultBypass) -> Bool { d.locked || !disabledDefaults.contains(d.id) }
+
+    func setDefault(_ d: SystemProxy.DefaultBypass, on: Bool) {
+        guard !d.locked else { return }
+        if on { disabledDefaults.remove(d.id) } else { disabledDefaults.insert(d.id) }
+        save()
     }
 
     /// Returns an error message, or nil when added.
@@ -29,7 +39,10 @@ final class BypassStore: ObservableObject {
     }
 
     private func save() {
-        if persist { UserDefaults.standard.set(entries, forKey: "bypass") }
+        if persist {
+            UserDefaults.standard.set(entries, forKey: "bypass")
+            UserDefaults.standard.set(Array(disabledDefaults).sorted(), forKey: "disabledDefaults")
+        }
         onChange()
     }
 }
@@ -38,8 +51,13 @@ struct BypassView: View {
     @ObservedObject var store: BypassStore
     @State private var input = ""
     @State private var error: String?
-    @State private var showDefaults = false
+    @State private var showDefaults: Bool
     @FocusState private var inputFocused: Bool
+
+    init(store: BypassStore, expandDefaults: Bool = false) {
+        self.store = store
+        _showDefaults = State(initialValue: expandDefaults)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -101,21 +119,7 @@ struct BypassView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
 
             // built-in
-            DisclosureGroup(isExpanded: $showDefaults) {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(SystemProxy.bypass, id: \.self) { e in
-                        HStack(spacing: 6) {
-                            Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.tertiary)
-                            Text(e).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.top, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } label: {
-                Text("기본 제외 항목 \(SystemProxy.bypass.count)개 (Tailscale·내부망, 변경 불가)")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+            DefaultsSection(store: store, expanded: $showDefaults)
         }
         .padding(20)
         .frame(width: 460)
@@ -132,6 +136,60 @@ struct BypassView: View {
         }
         error = firstError
         if firstError == nil { input = "" }
+    }
+}
+
+struct DefaultsSection: View {
+    @ObservedObject var store: BypassStore
+    @Binding var expanded: Bool
+
+    private var groups: [(String, [SystemProxy.DefaultBypass])] {
+        var order: [String] = []
+        var map: [String: [SystemProxy.DefaultBypass]] = [:]
+        for d in SystemProxy.defaultBypass {
+            if map[d.group] == nil { order.append(d.group) }
+            map[d.group, default: []].append(d)
+        }
+        return order.map { ($0, map[$0]!) }
+    }
+
+    private func note(_ group: String) -> String {
+        switch group {
+        case "Tailscale": return "Tailscale을 쓰지 않으면 꺼도 됩니다."
+        case "내부망": return "공유기·사내망·프린터 같은 주소입니다."
+        default: return "항상 제외됩니다."
+        }
+    }
+
+    var body: some View {
+        let total = SystemProxy.defaultBypass.count
+        let onCount = SystemProxy.defaultBypass.filter(store.isOn).count
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(groups, id: \.0) { group, items in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(group).font(.subheadline.weight(.semibold))
+                            Text(note(group)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(items) { d in
+                            Toggle(isOn: Binding(get: { store.isOn(d) }, set: { store.setDefault(d, on: $0) })) {
+                                HStack(spacing: 6) {
+                                    Text(d.label).font(.system(.callout, design: .monospaced))
+                                    if d.locked { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.tertiary) }
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(d.locked)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("기본 제외 항목 — \(onCount)/\(total)개 사용 중").font(.callout).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -164,15 +222,16 @@ final class BypassWindowController {
     init(store: BypassStore = BypassStore()) { self.store = store }
     private var window: NSWindow?
 
-    func show() {
+    func show(expandDefaults: Bool = false, activate: Bool = true) {
         if window == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "SplitPass"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: BypassView(store: store))
+            w.contentViewController = NSHostingController(rootView: BypassView(store: store, expandDefaults: expandDefaults))
             w.center()
             window = w
         }
+        guard activate else { window?.orderFrontRegardless(); return }   // preview: never take keyboard focus
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -180,7 +239,7 @@ final class BypassWindowController {
     /// Dev aid: show the real window, screenshot it, quit.
     func preview(to path: String, dark: Bool) {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        show()
+        show(expandDefaults: true, activate: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
             if let frame = window?.contentView?.superview,   // theme frame: includes title bar + background
                let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {

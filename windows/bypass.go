@@ -58,9 +58,9 @@ func ValidateBypass(e string, existing []string) string {
 			return "이미 목록에 있습니다."
 		}
 	}
-	for _, x := range strings.Split(sysproxy.Bypass, ";") {
+	for _, x := range sysproxy.AllDefaultEntries() {
 		if strings.EqualFold(x, e) {
-			return "기본 제외 항목에 이미 있습니다."
+			return "기본 제외 항목에 있습니다. 아래 체크박스로 켜고 끄세요."
 		}
 	}
 	return ""

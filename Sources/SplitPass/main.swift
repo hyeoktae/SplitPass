@@ -170,11 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// System proxy points at us only while the user wants it AND the listener is up.
     func apply() {
         let want = isOn && listening
-        let extra = userBypass
+        let extra = SystemProxy.bypassList(
+            disabled: Set(UserDefaults.standard.stringArray(forKey: "disabledDefaults") ?? []), extra: userBypass)
         refresh()
         proxyQueue.async { [self] in
             guard applied != want || (want && appliedBypass != extra) else { return }
-            if want { SystemProxy.enable(port: proxyPort, extraBypass: extra) } else { SystemProxy.disable() }
+            if want { SystemProxy.enable(port: proxyPort, bypass: extra) } else { SystemProxy.disable() }
             appliedBypass = extra
             applied = want
             NSLog("SplitPass: system proxy %@", want ? "on" : "off")

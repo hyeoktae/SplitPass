@@ -66,6 +66,15 @@ final class BypassParseTests: XCTestCase {
         XCTAssertNotNil(SystemProxy.validateBypassEntry("*.ts.net", existing: []))
     }
 
+    func testBypassList() {
+        let all = SystemProxy.bypassList(disabled: [], extra: ["a.example.com"])
+        XCTAssertTrue(all.contains("*.ts.net") && all.contains("192.168.0.0/16") && all.last == "a.example.com")
+        let noTS = SystemProxy.bypassList(disabled: ["ts-dns", "ts-v4", "ts-v6", "loopback"], extra: [])
+        XCTAssertFalse(noTS.contains("*.ts.net") || noTS.contains("100.64.0.0/10"))
+        XCTAssertTrue(noTS.contains("127.0.0.1"), "loopback is locked on")
+        XCTAssertEqual(SystemProxy.bypassList(disabled: [], extra: ["*.ts.net"]).filter { $0 == "*.ts.net" }.count, 1)
+    }
+
     func testParse() {
         let t = "*.example.com\n# comment\nbank.example.kr, 10.1.0.0/16  # office\n\n  intranet "
         XCTAssertEqual(SystemProxy.parseBypass(t), ["*.example.com", "bank.example.kr", "10.1.0.0/16", "intranet"])
