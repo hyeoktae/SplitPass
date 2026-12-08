@@ -1,0 +1,13 @@
+# SplitPass for Windows
+
+Tray app. Runs a local proxy on `127.0.0.1:18443` that splits the TLS ClientHello inside the SNI,
+and points the Windows user proxy (WinINet: Edge, Chrome, most apps) at it. No VPN, so Tailscale keeps working.
+
+- Build (on macOS/Linux): `./build.sh` -> `dist/SplitPass-windows-amd64.exe` (most PCs) / `-arm64.exe` (Windows on ARM)
+- Run: double-click the exe. Tray menu: on/off, start at sign-in, quit (restores the previous proxy settings).
+- First run enables "start at sign-in": if the app ever dies without cleanup, the next sign-in repairs the proxy.
+- Recovery if the internet stops working while the app is not running: `SplitPass.exe --restore`
+- Proxy bypass: `localhost; 127.*; 10.*; 172.16-31.*; 192.168.*; 169.254.*; 100.*; *.ts.net; *.local; <local>`
+- Logs/settings: `%APPDATA%\SplitPass\`
+
+Limits: apps that ignore the system proxy are not covered; Windows SmartScreen may warn on first run (unsigned exe).

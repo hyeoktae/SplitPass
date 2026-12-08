@@ -1,0 +1,202 @@
+package proxy
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+)
+
+const maxHead = 64 << 10
+
+// Server listens on Addr (use 127.0.0.1:port) and relays with SNI fragmentation.
+type Server struct {
+	Addr    string
+	Logf    func(format string, args ...any)
+	OnReady func() // called after the listener is up
+
+	mu     sync.Mutex
+	ln     net.Listener
+	closed bool
+}
+
+func (s *Server) logf(f string, a ...any) {
+	if s.Logf != nil {
+		s.Logf(f, a...)
+	}
+}
+
+// ListenAndServe blocks until Close or a listener error.
+func (s *Server) ListenAndServe() error {
+	ln, err := net.Listen("tcp", s.Addr)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		ln.Close()
+		return net.ErrClosed
+	}
+	s.ln = ln
+	s.mu.Unlock()
+	if s.OnReady != nil {
+		s.OnReady()
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return err
+		}
+		go s.handle(c)
+	}
+}
+
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	if s.ln != nil {
+		s.ln.Close()
+	}
+}
+
+func (s *Server) Closed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// readHead reads up to and including the blank line that ends an HTTP head.
+func readHead(r *bufio.Reader) (string, error) {
+	var buf []byte
+	for {
+		line, err := r.ReadSlice('\n')
+		buf = append(buf, line...)
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return "", err
+		}
+		if len(buf) > maxHead {
+			return "", errors.New("head too large")
+		}
+		if len(line) > 0 && (string(line) == "\r\n" || string(line) == "\n") && len(buf) > 2 {
+			return string(buf), nil
+		}
+	}
+}
+
+func writeChunks(w net.Conn, chunks [][]byte) error {
+	for i, c := range chunks {
+		if i > 0 {
+			time.Sleep(3 * time.Millisecond) // separate TCP segments
+		}
+		if _, err := w.Write(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func closeWrite(c net.Conn) {
+	if t, ok := c.(*net.TCPConn); ok {
+		t.CloseWrite()
+	}
+}
+
+func (s *Server) handle(c net.Conn) {
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(30 * time.Second))
+	cr := bufio.NewReaderSize(c, maxHead)
+	head, err := readHead(cr)
+	if err != nil {
+		return
+	}
+	c.SetReadDeadline(time.Time{})
+	req, err := ParseRequest(head)
+	if err != nil {
+		io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+		return
+	}
+	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
+	up, err := net.DialTimeout("tcp", addr, 15*time.Second) // plain dial: never goes through the system proxy
+	if err != nil {
+		s.logf("%s: %v", addr, err)
+		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+		return
+	}
+	defer up.Close()
+	if t, ok := up.(*net.TCPConn); ok {
+		t.SetNoDelay(true)
+	}
+
+	if req.Kind == Connect {
+		if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			return
+		}
+		if err := s.firstFlight(c, cr, up); err != nil {
+			return
+		}
+		relay(c, cr, up, up)
+		return
+	}
+
+	// plain HTTP
+	chunks := [][]byte{req.ForwardHead}
+	if req.SplitAt > 0 && req.SplitAt < len(req.ForwardHead) {
+		chunks = [][]byte{req.ForwardHead[:req.SplitAt], req.ForwardHead[req.SplitAt:]}
+	}
+	if err := writeChunks(up, chunks); err != nil {
+		return
+	}
+	go func() { io.Copy(up, cr); closeWrite(up) }() // request body, if any
+	ur := bufio.NewReaderSize(up, maxHead)
+	rhead, err := readHead(ur)
+	if err != nil {
+		return
+	}
+	if IsBlockRedirect(rhead) {
+		s.logf("http blocked, upgrading: %s", req.HTTPSURL())
+		fmt.Fprintf(c, "HTTP/1.1 307 Temporary Redirect\r\nLocation: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", req.HTTPSURL())
+		return
+	}
+	if _, err := io.WriteString(c, rhead); err != nil {
+		return
+	}
+	io.Copy(c, ur)
+}
+
+// firstFlight waits briefly for the client's first TLS record and sends it fragmented around the SNI.
+// Anything else (or nothing, for server-speaks-first protocols) is left in cr for the relay.
+func (s *Server) firstFlight(c net.Conn, cr *bufio.Reader, up net.Conn) error {
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	defer c.SetReadDeadline(time.Time{})
+	hdr, err := cr.Peek(5)
+	if err != nil {
+		return nil
+	}
+	total, ok := handshakeRecordLength(hdr)
+	if !ok || total > 20000 {
+		return nil
+	}
+	buf := make([]byte, total)
+	if _, err := io.ReadFull(cr, buf); err != nil {
+		return err
+	}
+	return writeChunks(up, Fragment(buf))
+}
+
+// relay copies both ways until both directions finish (or one finishes and the other idles 60s).
+func relay(client net.Conn, cr io.Reader, upW net.Conn, ur io.Reader) {
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(upW, cr); closeWrite(upW); done <- struct{}{} }()
+	go func() { io.Copy(client, ur); closeWrite(client); done <- struct{}{} }()
+	<-done
+	deadline := time.Now().Add(60 * time.Second)
+	client.SetDeadline(deadline)
+	upW.SetDeadline(deadline)
+	<-done
+}
