@@ -46,4 +46,7 @@ VPN 자리를 쓰지 않아서 **Tailscale 같은 VPN과 함께** 쓸 수 있습
 - Windows (macOS/Linux에서 크로스 빌드): `windows/build.sh` → `windows/dist/*.exe`
 - 테스트: `swift test`, `cd windows && go test ./...`
 
+## 라이선스
+[Apache License 2.0](LICENSE)
+
 Windows 빌드에 포함되는 Go 라이브러리의 라이선스는 [windows/THIRD_PARTY_NOTICES.txt](windows/THIRD_PARTY_NOTICES.txt)에 있습니다.
