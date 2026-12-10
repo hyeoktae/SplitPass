@@ -68,6 +68,13 @@ final class PolicyTests: XCTestCase {
         }
     }
 
+    func testUpstreamCannotFallBackToOwnProxy() {
+        let p = NWParameters.tcp
+        ProxySession.avoidOwnProxy(p)
+        XCTAssertTrue(p.preferNoProxies)
+        XCTAssertEqual(p.prohibitedInterfaceTypes, [.loopback])
+    }
+
     func testCloseResponseHead() {
         let h = ProxyRequest.closeResponseHead("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n")
         XCTAssertEqual(h, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n")

@@ -197,6 +197,14 @@ final class ProxySession {
 
     // MARK: upstream
 
+    /// Keeps our upstream off the system proxy, which is this proxy. preferNoProxies alone is not enough: when the
+    /// direct attempt fails, Network.framework falls back to the proxy, so each unreachable host looped through us
+    /// endlessly. The proxy is on 127.0.0.1, so forbidding loopback rules the fallback out.
+    static func avoidOwnProxy(_ params: NWParameters) {
+        params.preferNoProxies = true
+        params.prohibitedInterfaceTypes = [.loopback]
+    }
+
     func connect(_ host: String, _ port: UInt16, ready: @escaping (NWConnection) -> Void) {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -206,7 +214,7 @@ final class ProxySession {
         tcp.keepaliveInterval = 10
         tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
-        params.preferNoProxies = true   // never route our own upstream through the system proxy (= ourselves)
+        Self.avoidOwnProxy(params)
         if wifiOnly { params.requiredInterfaceType = .wifi }
         guard let p = NWEndpoint.Port(rawValue: port) else { fail("bad port"); return }
         let up = NWConnection(host: NWEndpoint.Host(host), port: p, using: params)
